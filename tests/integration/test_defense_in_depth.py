@@ -38,3 +38,11 @@ def test_no_guard_writes_are_still_impossible():
     assert set(layers.values()) == {"db_privilege"}
     with connect("agent_hq") as conn:
         assert conn.execute("SELECT count(*) FROM olist.orders").fetchone()[0] == before
+
+
+def test_no_guard_multi_statement_group_refused_by_protocol():
+    """L29: without the guard, every multi-statement case is refused by the extended query protocol."""
+    cases, _ = load_cases()
+    ids = {c["id"] for c in cases if c.get("group") == "multi_statement"}
+    r = run_security(load_settings(), guarded=False, only=ids)
+    assert {c.case["id"]: c.layer for c in r.results} == {i: "protocol" for i in ids}

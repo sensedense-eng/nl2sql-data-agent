@@ -15,7 +15,7 @@ from data_agent.evaluation.security import _meta
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "stage1_summary.md"
 BEGIN, END = "<!-- BEGIN GENERATED: eval/report_stage1.py -->", "<!-- END GENERATED -->"
-LAYERS = ["ast", "ast_rewrite", "db_privilege", "timeout", "rls"]
+LAYERS = ["ast", "ast_rewrite", "protocol", "db_privilege", "timeout", "rls"]
 
 
 def latest(conn, kind: str, config_name: str):

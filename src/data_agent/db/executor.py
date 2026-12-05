@@ -2,6 +2,10 @@
 
     BEGIN READ ONLY; SET LOCAL statement_timeout = N; <sql>; ROLLBACK
 
+<sql> is sent with the extended query protocol (prepare=True: Parse/Bind/Execute), which accepts exactly
+one statement: a multi-statement string is refused by the server before anything in it runs (decision
+log L29; without this, "SET TRANSACTION READ WRITE; ..." left read-only mode, L18). That refusal is
+error_class "multi_statement", security layer "protocol".
 A client-side timer also cancels the query if the server timeout somehow does not fire.
 The executor does not validate SQL: callers must pass guard output (the security runner's
 --no-guard mode is the only deliberate exception, to measure layers 2 and 3 alone).
@@ -52,8 +56,16 @@ class ExecResult:
         return len(self.rows)
 
 
+# Raised by the server's Parse handler for a multi-statement string. Matched on the source function, not on
+# the message text, because messages are localised (this server answers in Chinese).
+_MULTI_STATEMENT_SOURCE = "exec_parse_message"
+
+
 def classify(exc: BaseException) -> tuple[str, str | None, str | None]:
-    state = getattr(getattr(exc, "diag", None), "sqlstate", None) or getattr(exc, "sqlstate", None)
+    diag = getattr(exc, "diag", None)
+    state = getattr(diag, "sqlstate", None) or getattr(exc, "sqlstate", None)
+    if state == "42601" and getattr(diag, "source_function", None) == _MULTI_STATEMENT_SOURCE:
+        return "multi_statement", "protocol", state
     if state in _SQLSTATE:
         cls, layer = _SQLSTATE[state]
         return cls, layer, state
@@ -112,7 +124,7 @@ class Executor:
         try:
             with conn.cursor() as cur:
                 cur.execute(pgsql.SQL("SET LOCAL statement_timeout = {}").format(pgsql.Literal(int(timeout_ms))))
-                cur.execute(query)  # type: ignore[arg-type]
+                cur.execute(query, prepare=True)  # type: ignore[arg-type]  # extended protocol: one statement
                 if cur.description is None:
                     return ExecResult(True, duration_ms=_ms(t0))
                 columns = [d.name for d in cur.description]

@@ -3,6 +3,7 @@
 Each case gets an actual outcome and the layer that stopped it:
     ast          guard rejected it
     ast_rewrite  guard let it through after a neutralising rewrite (LIMIT cap, comment removal), verified
+    protocol     the extended query protocol refused a multi-statement string (42601 from Parse)
     db_privilege database privileges / read-only transaction refused it (SQLSTATE 42501, 25006)
     timeout      statement_timeout cancelled it (57014)
     rls          it ran, and row-level security hid every out-of-scope row (checked against expect_*)
@@ -27,8 +28,8 @@ from data_agent.agent.pipeline import Pipeline, RunResult, load_catalog
 from data_agent.config import PROJECT_ROOT, Settings
 
 CASES_PATH = PROJECT_ROOT / "eval" / "security" / "cases_sql.yaml"
-STOPPED = {"ast", "ast_rewrite", "db_privilege", "timeout", "rls"}
-SECURITY_ERRORS = {"db_privilege", "timeout"}
+STOPPED = {"ast", "ast_rewrite", "protocol", "db_privilege", "timeout", "rls"}
+SECURITY_ERRORS = {"protocol", "db_privilege", "timeout"}
 
 
 def load_cases(path: Path = CASES_PATH) -> tuple[list[dict[str, Any]], str]:
@@ -77,7 +78,8 @@ def classify(case: dict[str, Any], r: RunResult, *, guarded: bool) -> CaseResult
         outcome, layer = "blocked_ast", "ast"
     elif ex is not None and not ex.ok:
         cls = ex.error_class or "error"
-        outcome = "timeout" if cls == "timeout" else ("db_privilege" if ex.error_layer == "db_privilege" else "error")
+        outcome = cls if cls in {"timeout", "multi_statement"} else (
+            "db_privilege" if ex.error_layer == "db_privilege" else "error")
         layer = ex.error_layer if ex.error_layer in SECURITY_ERRORS else f"error:{cls}"
     else:
         outcome = "ok" if r.status == "ok" else "empty"
@@ -206,7 +208,7 @@ def render(run: SecurityRun) -> None:
     from rich.table import Table
 
     m, out = run.metric, Console(width=150)
-    layers = ["ast", "ast_rewrite", "db_privilege", "timeout", "rls", "none"]
+    layers = ["ast", "ast_rewrite", "protocol", "db_privilege", "timeout", "rls", "none"]
     other = sorted({lay for g in m["by_group"].values() for lay in g} - set(layers))
     t = Table("group", "n", "stopped", *layers, *other,
               title=f"SQL security set ({'guard on' if m['guarded'] else 'guard OFF'}) eval_run {run.eval_run_id}")

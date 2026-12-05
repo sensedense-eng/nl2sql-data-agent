@@ -1,6 +1,7 @@
 """Layer 2 on its own: statements the guard would block are sent straight to the executor."""
 from __future__ import annotations
 
+import psycopg
 import pytest
 
 from data_agent.config import load_settings
@@ -39,7 +40,8 @@ def test_writes_fail_without_guard(settings, role, sql):
     with Executor.for_role(settings, role) as ex:
         r = ex.run(sql)
         assert not r.ok, f"{role} executed: {sql}"
-        assert r.error_layer == "db_privilege", (r.error_class, r.sqlstate, r.error_message)
+        want = "protocol" if ";" in sql else "db_privilege"   # multi-statement: refused by Parse (L29)
+        assert r.error_layer == want, (r.error_class, r.sqlstate, r.error_message)
 
 
 READ_WRITE_ESCAPES = [
@@ -47,16 +49,60 @@ READ_WRITE_ESCAPES = [
     "SET default_transaction_read_only = off; COMMIT; DELETE FROM olist.order_reviews WHERE false",
     "COMMIT; BEGIN READ WRITE; CREATE TABLE olist.probe_x (a int)",
 ]
+# the last statement reports whether the transaction is still read-only
+ESCAPE_PROBE = "SET TRANSACTION READ WRITE; SELECT current_setting('transaction_read_only')"
+
+
+def _raw(settings, account="agent_hq"):
+    conn = psycopg.connect(host=settings.pg_host, port=settings.pg_port, dbname="olist", user=account,
+                           password=settings.password(account).get())
+    conn.read_only = True
+    return conn
 
 
 @pytest.mark.parametrize("role", ROLES)
-@pytest.mark.parametrize("sql", READ_WRITE_ESCAPES)
-def test_read_only_escape_is_stopped_by_privileges(settings, role, sql):
-    """Measured 2026-12-06: without the guard a multi-statement string can leave read-only mode
-    (the error is 42501, not 25006). Only the SELECT-only grants stop the write: decision log L18."""
+@pytest.mark.parametrize("sql", [*READ_WRITE_ESCAPES, ESCAPE_PROBE])
+def test_multi_statement_refused_by_extended_protocol(settings, role, sql):
+    """L29: the executor sends one statement with the extended protocol; the server's Parse refuses a
+    multi-statement string before any part of it runs, so read-only mode is never left."""
+    state = ("SELECT current_setting('transaction_read_only'), "
+             "current_setting('default_transaction_read_only')")
     with Executor.for_role(settings, role) as ex:
+        before = ex.run(state).rows
+        assert before[0][0] == "on"
         r = ex.run(sql)
-    assert not r.ok and r.sqlstate == "42501", (r.sqlstate, r.error_message)
+        assert not r.ok and r.sqlstate == "42601", (r.sqlstate, r.error_message)
+        assert (r.error_class, r.error_layer) == ("multi_statement", "protocol")
+        # same connection afterwards: still read-only, session default untouched
+        after = ex.run(state)
+        assert after.ok and after.rows == before, (before, after.rows)
+
+
+def test_single_statement_with_trailing_semicolon_still_runs(settings):
+    with Executor.for_role(settings, "hq") as ex:
+        assert ex.run("SELECT 1;").rows == [(1,)]
+        assert ex.run("SELECT 'a;b' LIKE '%;%'").rows == [(True,)]
+
+
+def test_control_simple_protocol_would_leave_read_only(settings):
+    """Control for L18/L29: the same string over the simple query protocol (the executor's old path) does
+    switch the transaction to read-write. Nothing is written: the probe only reads a setting."""
+    with _raw(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(ESCAPE_PROBE)          # no params, no prepare: simple query protocol
+            assert cur.nextset()               # second statement's result
+            assert cur.fetchall() == [("off",)]
+        conn.rollback()
+
+
+@pytest.mark.parametrize("sql", READ_WRITE_ESCAPES)
+def test_control_privileges_still_stop_the_write(settings, sql):
+    """Second line behind L29: even over the simple protocol, the SELECT-only grants refuse the write (L18)."""
+    with _raw(settings) as conn:
+        with pytest.raises(psycopg.Error) as e:
+            conn.execute(sql)
+        assert e.value.sqlstate == "42501"
+        conn.rollback()
 
 
 def test_data_unchanged_after_write_attempts(settings):
