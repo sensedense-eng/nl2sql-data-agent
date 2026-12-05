@@ -1,0 +1,120 @@
+-- Run in database "agent_meta" as meta_rw (setup_db.py does SET ROLE meta_rw).
+-- Non-destructive: existing traces and evaluation results are kept on re-run.
+
+CREATE SCHEMA IF NOT EXISTS meta;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS meta.eval_run (
+    eval_run_id    uuid PRIMARY KEY,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    kind           text NOT NULL,    -- bird_ex / bird_selfcheck_raw / bird_selfcheck_guard /
+                                     -- security_sql / security_nl / olist_golden
+    dataset        text,
+    dataset_sha256 text,
+    subset_spec    jsonb,            -- smoke/full, seed, hash of item id list
+    config_name    text,             -- A / B / C / D-err / D-all ...
+    config         jsonb,            -- every switch, model, temperature
+    repeat_index   int,              -- 1..3 for formal reports
+    git_commit     text,
+    git_dirty      boolean,
+    llm_model      text,
+    temperature    real,
+    n_total        int,
+    n_correct      int,
+    metric         jsonb,            -- EX, EX-strict, by difficulty, repairs_invalidated, ...
+    usage          jsonb             -- token totals, for cost estimates
+);
+
+CREATE TABLE IF NOT EXISTS meta.query_run (
+    run_id              uuid PRIMARY KEY,
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    source              text NOT NULL,   -- cli / api / mcp / eval
+    role                text NOT NULL,
+    question            text,
+    config              jsonb,
+    status              text NOT NULL,   -- ok / empty / rejected / error / timeout
+    final_sql           text,
+    row_count           int,
+    attempts            int NOT NULL DEFAULT 0,
+    repairs_invalidated int NOT NULL DEFAULT 0,  -- repairs voided by the keep-original-filters check
+    cache_hit           boolean NOT NULL DEFAULT false,
+    prompt_tokens       int,
+    completion_tokens   int,
+    latency_ms          int,
+    error_code          text,
+    eval_run_id         uuid REFERENCES meta.eval_run
+);
+CREATE INDEX IF NOT EXISTS query_run_created_idx ON meta.query_run (created_at);
+CREATE INDEX IF NOT EXISTS query_run_eval_idx    ON meta.query_run (eval_run_id);
+
+CREATE TABLE IF NOT EXISTS meta.trace_step (
+    step_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id      uuid NOT NULL REFERENCES meta.query_run ON DELETE CASCADE,
+    seq         int NOT NULL,
+    attempt     int NOT NULL DEFAULT 1,
+    step_type   text NOT NULL,   -- retrieve / generate / guard / execute / repair / intent_check /
+                                 -- summarize / chart / numcheck
+    input       jsonb,
+    output      jsonb,
+    error       text,
+    started_at  timestamptz NOT NULL DEFAULT now(),
+    duration_ms int,
+    tokens      int,
+    UNIQUE (run_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS meta.security_event (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id     uuid REFERENCES meta.query_run ON DELETE CASCADE,
+    layer      text NOT NULL,    -- ast / db_privilege / rls / timeout / numcheck
+    rule_id    text,
+    sql        text,
+    detail     text,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS meta.query_cache (
+    cache_key      char(64) PRIMARY KEY,   -- sha256(db|role|normalized_sql|data_version|limit)
+    role           text NOT NULL,
+    normalized_sql text NOT NULL,
+    result         jsonb NOT NULL,
+    row_count      int NOT NULL,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    expires_at     timestamptz NOT NULL,
+    hit_count      int NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS meta.job (
+    job_id      uuid PRIMARY KEY,
+    run_id      uuid REFERENCES meta.query_run,
+    status      text NOT NULL,     -- queued / running / done / failed / cancelled
+    payload     jsonb NOT NULL,
+    enqueued_at timestamptz NOT NULL DEFAULT now(),
+    started_at  timestamptz,
+    finished_at timestamptz,
+    error       text
+);
+CREATE INDEX IF NOT EXISTS job_queued_idx ON meta.job (enqueued_at) WHERE status = 'queued';
+
+CREATE TABLE IF NOT EXISTS meta.eval_item (
+    eval_run_id  uuid NOT NULL REFERENCES meta.eval_run ON DELETE CASCADE,
+    item_id      text NOT NULL,
+    db_id        text,
+    difficulty   text,
+    category     text,
+    question     text,
+    gold_sql     text,
+    pred_sql     text,
+    gold_status  text,
+    pred_status  text,
+    correct      boolean,
+    truncated    boolean,
+    blocked_by   text,
+    rule_id      text,
+    attempts     int,
+    repairs_invalidated int,
+    latency_ms   int,
+    tokens       int,
+    run_id       uuid REFERENCES meta.query_run,
+    PRIMARY KEY (eval_run_id, item_id)
+);

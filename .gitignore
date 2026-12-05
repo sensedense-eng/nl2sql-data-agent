@@ -1,0 +1,19 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# environments
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# data (licensed separately, never committed)
+data/raw/
+data/bird/
+
+# local outputs
+eval/reports/*.local.*
+*.log

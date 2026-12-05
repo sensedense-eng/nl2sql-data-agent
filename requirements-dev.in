@@ -1,0 +1,7 @@
+# dev/test dependencies; lock with:
+#   .venv\Scripts\pip-compile --generate-hashes --strip-extras requirements-dev.in -o requirements-dev.txt
+-c requirements.txt
+psycopg[binary]
+python-dotenv
+pytest>=8
+pyyaml

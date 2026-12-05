@@ -1,0 +1,13 @@
+[project]
+name = "data-agent"
+version = "0.0.1"
+description = "Enterprise data analysis agent (NL2SQL) with layered SQL safety and reproducible evaluation"
+requires-python = ">=3.11,<3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not llm' -ra"
+markers = [
+    "integration: needs the local PostgreSQL set up by scripts/setup_db.ps1",
+    "llm: calls the DeepSeek API (not run by default or in CI)",
+]

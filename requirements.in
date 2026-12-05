@@ -1,0 +1,5 @@
+# runtime dependencies (stage 0); lock with:
+#   .venv\Scripts\pip-compile --generate-hashes --strip-extras requirements.in -o requirements.txt
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+pyyaml>=6
