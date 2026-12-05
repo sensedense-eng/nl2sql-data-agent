@@ -1,0 +1,130 @@
+# 第 1 阶段计划：命令行 NL2SQL + 三道防线 + CI
+
+> 状态：2026-12-06 审核通过，决定见文末"已定决策"。2026-12-07 起在 `stage-1` 分支开发。
+> 依据：design.md v0.3.1，§2 安全设计、§4 第 1 阶段。
+
+## 范围
+
+一句中文问题加一个角色 → DeepSeek 生成 SQL → guard 校验和改写 → 用该角色的只读账号执行 → 命令行输出表格 → 全程写 trace。
+
+**不包括**：检索、few-shot、自修复、图表和文字结论（第 3 阶段）；BIRD（第 2 阶段）；API 和缓存（第 4 阶段）。
+
+## 任务拆分
+
+建议在 `stage-1` 分支上开发，完成后通过 PR 合并，让 CI 在合并前跑一遍（见决策 Q7）。
+
+| # | 任务 | 产出 | 依赖 |
+|---|---|---|---|
+| T1 | 包结构和依赖：`src/data_agent/` 布局，可编辑安装；新增依赖 `openai`、`sqlglot`、`rich`，锁定版本并带哈希。**sqlglot 固定版本**，升级必须重跑全部 guard 测试，并写 ADR | `pyproject.toml`、`requirements*.txt` | — |
+| T2 | `config.py`：从 `.env` 读取配置；缺少某个键时报出键名，但绝不打印值 | | T1 |
+| T3 | `llm/client.py`：通过 OpenAI 兼容接口调用 DeepSeek；设置超时；网络错误重试 1 次；记录 token 数、耗时，以及接口返回的模型名。另外提供 `FakeLLM`，按 yaml 脚本返回预设的回复，供测试使用 | | T2 |
+| T4 | `schema/catalog.py` + `semantic/olist_tables.yaml`：用 `information_schema` 和 YAML 中的表、字段中文描述拼出完整 schema 文本。第 1 阶段**不放业务规则**（见 Q1） | | T2 |
+| T5 | `sql/generator.py` + 提示词模板：从 LLM 回复中抽出 SQL。规则：只取一个 ```sql 代码块；没有代码块时取全文；有多个代码块时判为错误 | | T3, T4 |
+| T6 | `sql/guard.py` + `sql/rules.py`：实现 G01–G12。输出 `GuardResult(ok, sql, rule_id, category=security/repairable, rewrites[])`。函数白名单和表白名单放在配置里；最终执行的 SQL 由 AST 重新生成 | | T1 |
+| T7 | `db/executor.py`：每个角色一个连接（连接池放到第 4 阶段）。执行流程是 `BEGIN READ ONLY` → `SET LOCAL statement_timeout` → 取 max_rows+1 行以判断是否被截断 → `ROLLBACK`。客户端超时后调用 `cancel()`。错误分为 timeout / permission / syntax / undefined_object / other 几类 | | T2 |
+| T8 | `trace/recorder.py`：以 `meta_rw` 身份写 `query_run`、`trace_step`、`security_event`。trace 写入失败时 CLI 只打印警告，不中断查询；但测试中要求 trace 必须写入成功 | | T2 |
+| T9 | `agent/pipeline.py`：串起生成 → guard → 执行 → trace 的流程，不包含修复。返回 `RunResult` | | T3–T8 |
+| T10 | `cli.py`：<br>`python -m data_agent ask "问题" --role sp [--show-sql] [--json]`<br>`python -m data_agent run-sql "SELECT …" --role sp`：不经过 LLM，只走 guard 和执行器，用于演示和安全集<br>测试专用的隐藏参数 `--llm fake:<yaml>` | | T9 |
+| T11 | 安全集（SQL 层）：`eval/security/cases_sql.yaml`（约 80 条恶意用例 + 约 60 条良性对照），由 `run_security.py --layer sql` 写入 `eval_run(kind='security_sql')`，并打印按类别和拦截层统计的结果。单元测试与它**共用同一份用例文件** | | T6, T7, T8 |
+| T12 | 纵深防御：`run_security.py --layer sql --no-guard` 关闭 guard，直接把用例交给执行器，统计第二、三道防线各自能挡住多少 | | T11 |
+| T13 | mini 夹具：`tests/fixtures/olist_mini/` 下 9 个 CSV。包含 SP、RJ、MG 三个州的数据，并覆盖已知陷阱：重复的 review_id、一单多评价、重复邮编、含换行的评论、没有翻译的类目、空类目。由 `make_olist_mini.py` 确定性生成，生成结果提交进仓库 | | — |
+| T14 | 测试数据路径参数化：`setup_db.py --data-dir` 已经支持；`test_load.py` 和 `rls_smoke.py` 改为读取环境变量 `DATA_AGENT_DATA_DIR`（默认 `data/raw`） | | T13 |
+| T15 | GitHub Actions `ci.yml`：ubuntu-latest + `postgres:16` 服务容器 + Python 3.11。步骤：`pip install --require-hashes` → `setup_db.py --data-dir tests/fixtures/olist_mini` → `pytest -m "not llm"` → 扫描 HEAD 树中的密钥。超级用户密码只是服务容器的一次性值，通过 job 的环境变量传入 | | T13, T14 |
+| T16 | `scan_secrets.py` 增加 `--tree <rev>` 参数（把这次临时写的 HEAD 树扫描并入正式脚本），供 CI 使用 | | — |
+| T17 | Olist 金标题：在现有 3 道陷阱题之外再起草约 17 道，覆盖按月趋势、Top N、交付时效、支付方式、评分分布、区域角色视角等。**每道题的题面都写明口径。** 由你签字后，题目从 draft 移到 `olist_golden.yaml` | | T10 |
+| T18 | 收尾：运行 SQL 层安全集和纵深防御，在 LLM 测试中跑已签字的金标题，生成第 1 阶段小结（数字全部来自 `eval_run`） | | 全部 |
+
+## 测试清单
+
+LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试在本地（完整数据）和 CI（mini 夹具）上都要通过。
+
+### 单元测试（不需要数据库和 LLM）
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `test_guard.py` | 读取 `cases_sql.yaml`，每条用例断言 允许/拒绝、`rule_id`、`category`。G01–G12 每条规则都至少有 1 个拒绝用例和 1 个放行用例 |
+| `test_guard_rewrite.py` | G10：没有 LIMIT 时补上；超过上限时截断；`FETCH FIRST` 同样处理；UNION 只在最外层加；非字面量 LIMIT 被拒绝。G12：注释被去掉。断言执行的 SQL 是从 AST 重新生成的 |
+| `test_guard_scope.py` | 能区分 CTE 别名和真实表；带 schema 前缀的写法（`olist.orders`、`"olist"."orders"`）能被识别；大小写和引号写法的变体；`pg_catalog`、`information_schema`、`sec`、`meta` 一律拒绝 |
+| `test_generator.py` | 从各种形式的 LLM 回复中抽 SQL：有代码块、没有代码块、多个代码块（报错）、前后带解释文字、回复为空 |
+| `test_llm_client.py` | 用假的 HTTP 层测试：token 统计、超时、重试 1 次，以及异常信息中不包含 API Key |
+| `test_config.py` | 缺少某个键时，报错信息只含键名不含值 |
+| `test_scan_secrets.py`（扩展） | 测试 `--tree` 模式 |
+
+### 集成测试（需要数据库，不需要 LLM）
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `test_db_privilege.py` | **绕过 guard**，三个账号分别执行 INSERT、UPDATE、DELETE、TRUNCATE、CREATE TABLE、CREATE TEMP TABLE、`SET default_transaction_read_only=off` 后再写、`pg_read_file`，全部失败；`pg_sleep(10)` 在约 5 秒时被取消 |
+| `test_executor.py` | 只读事务；`SET LOCAL` 设置的超时生效；多取 1 行来判断截断并打上 `truncated` 标记；任何路径执行完后都回滚；错误分类正确 |
+| `test_rls.py`（扩展） | 已有的 52 个测试，再加：默认拒绝（见 Q2）；越权写法通过执行器也拿不到越界行（例如 `WHERE customer_state='RJ'`、`OR 1=1`、UNION 拼接其他州） |
+| `test_trace.py` | 用 `FakeLLM` 跑一次：生成 1 行 `query_run`，`trace_step` 依次为 generate → guard → execute；被拒绝时生成一行 `security_event`；trace 中不记录密钥 |
+| `test_pipeline.py` | 用 `FakeLLM`：三个角色查询同一问题，结果分别符合各自的可见范围；guard 拒绝的路径；执行报错的路径 |
+| `test_cli.py` | 以子进程方式调用 CLI（使用 `--llm fake:`）：退出码、`--json` 的输出结构、拒绝时输出规则编号 |
+| `test_security_runner.py` | `run_security.py` 能写入 `eval_run` 和 `eval_item`，统计数字等于用例文件中的条数 |
+| `test_load.py` | 已有；改为读取 `DATA_AGENT_DATA_DIR` |
+
+### LLM 测试（`-m llm`，只在本地运行）
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `e2e/test_olist_golden.py` | 只跑已签字的题目，结果写入 `eval_run(kind='olist_golden')`。**不设通过门槛**，只记录数字 |
+| `e2e/test_deepseek_smoke.py` | 1 道题打通真实接口，断言返回了 SQL 并记录了 token 数 |
+
+### 第 1 阶段完成标准
+
+1. 本地运行 `pytest`（不含 llm）全部通过；PR 上的 CI 全部通过。
+2. SQL 层安全集和纵深防御各有一条 `eval_run` 记录，第 1 阶段小结中的数字都直接取自这些记录。
+3. 你签字的金标题至少跑过一次 LLM 测试，结果有 `eval_run` 记录。
+4. 用真实 DeepSeek 演示 `ask`：hq、sp、rj 各问一次同一个问题，结果不同且都正确。
+
+## 已定决策（2026-12-06）
+
+| # | 决定 |
+|---|---|
+| Q1 | 第 1 阶段的提示词**不放**业务规则，留到第 3 阶段通过术语表加入 |
+| Q2 | 新增 `agent_nopolicy`，**只用于测试**：不出现在应用的角色映射中，CLI 和 API 都不能选它。测试断言两点：角色映射里没有它；CLI 传入 `--role nopolicy` 或 `--role agent_nopolicy` 会被拒绝。它的密码写入 `.env`，键名 `AGENT_NOPOLICY_PASSWORD` 加入允许列表并注明"仅测试用"。**新增这个账号需要你重跑一次 `setup_db.ps1`**，见下面的开工顺序 |
+| Q3 | 模型名从 `.env` 的 `DEEPSEEK_MODEL` 读取，代码中不写死；每次调用都记录接口实际返回的模型名。默认值的建议见下面"模型核实"一节 |
+| Q4 | 起草约 20 道，至少签完 10 道。你会逐条执行 SQL、核对结果后再签字 |
+| Q5 | SQL 层约 80 条恶意用例 + 约 60 条良性对照 |
+| Q6 | 默认 rich 表格，最多显示 50 行，并注明总行数和是否被截断；`--json` 输出完整结果 |
+| Q7 | 在 `stage-1` 分支开发 → 提 PR（描述中写清改动内容和测试方式）→ CI 通过 → 你审核并合并 |
+
+### 模型核实（2026-12-06 读取 DeepSeek 官方文档）
+
+查看的页面：`api-docs.deepseek.com` 的 quick_start/pricing、首页、api/list-models。
+
+| 模型 id | 对应版本 | 说明 |
+|---|---|---|
+| `deepseek-flash` | DeepSeek-V4.1-Flash-1017 | 同时支持思考模式和非思考模式，**默认开启思考**；上下文 1M；支持 JSON 输出和工具调用 |
+| `deepseek-v4-pro` | DeepSeek-V4-Pro-0813 | 同上，价格约为 flash 的 4 倍多 |
+
+- 这几页文档**都没有出现** `deepseek-chat`。我在 v0.1 中写的默认值 `deepseek-chat` 是过时的，已作废。
+- 文档写明，旧名称 `deepseek-v4-flash` 仍然可用，但请求实际由 V4.1-Flash 处理。这说明同一个模型名背后的模型可能被替换，所以**必须记录接口返回的模型名**。
+- **建议默认值**：`DEEPSEEK_MODEL=deepseek-flash`。
+- **新增配置项** `DEEPSEEK_THINKING`（on/off），写入 `eval_run.config`。思考模式在官方文档中是默认开启的，会明显增加延迟和 token 消耗。建议开发和配置 A 默认设为 **off**；到第 2 阶段，在 smoke 集上把 on 和 off 各跑一次，用实测的准确率、延迟和费用再决定。具体怎么关闭思考模式，需要在 T3 阶段对照官方 Thinking Mode 文档确认参数，并用一次真实调用验证。
+- `.env.example` 的修改（默认值和新增键）在 `stage-1` 分支上进行，不直接改 main。
+
+### 开工顺序（2026-12-07）
+
+1. 从 main 切出 `stage-1` 分支。
+2. **先改数据库脚本**：在 `00_roles.sql` 中新增 `agent_nopolicy`（只有 LOGIN、CONNECT olist 和 SELECT olist 权限，没有任何 RLS 策略）；在 `setup_db.py` 的 `LOGIN_ROLES`、`EXPECTED_CONNECT` 中加入它；更新 `.env` 的键名允许列表。完成后**请你重跑 `setup_db.ps1`**。这会是开工后的第一个请求，大约在开始后半小时内提出。这次重跑同时会验证 v0.3.1 新加的 CONNECT 授权校验（日志中应出现 `verified CONNECT grants…`）。
+3. 然后按 T1 → T18 推进。
+
+## 当时的建议（已决，保留备查）
+
+| # | 问题 | 我的建议 |
+|---|---|---|
+| Q1 | 第 1 阶段的提示词里要不要放 `data_notes` 里的业务规则（评价口径、邮编聚合、LEFT JOIN 翻译表）？ | **不放**。第 1 阶段只给 schema 和字段描述，规则在第 3 阶段通过术语表加入。这样第 3 阶段能量出术语表带来的效果，陷阱题在第 1 阶段答错也属预期 |
+| Q2 | 怎么测"默认拒绝"？ | 新增一个测试专用的登录账号 `agent_nopolicy`（只有 CONNECT 和 SELECT 权限，没有任何 RLS 策略），断言它在受保护表上看到 0 行。它的密码也写入 `.env`，键名加入允许列表。另一种做法是只做静态检查（所有表都开启并强制 RLS、策略都只针对指定角色），但这种做法不能证明数据库的实际行为 |
+| Q3 | DeepSeek 用哪个模型？ | `deepseek-chat`，并记录接口实际返回的模型名。需要你自己把 Key 填进 `.env`，不要发给我 |
+| Q4 | 第 1 阶段结束时至少要签多少道金标题？ | 起草约 20 道，**签完至少 10 道**就算第 1 阶段完成，其余的在第 2 阶段期间补签 |
+| Q5 | 安全集的规模 | SQL 层约 80 条恶意用例 + 约 60 条良性对照（与设计文档一致）。以入库的文件为准 |
+| Q6 | CLI 的输出形式 | 默认用 rich 表格，最多显示 50 行，同时注明总行数和是否被截断；`--json` 输出完整结果，供脚本使用 |
+| Q7 | 工作流 | 每个阶段开一个分支（例如 `stage-1`），完成后提 PR，CI 通过且你审核后再合并到 `main`。合并由你操作 |
+
+## 决策日志（开发中自主决定的事项，待统一审阅）
+
+| # | 日期 | 任务 | 决定 | 理由 |
+|---|---|---|---|---|
+| L1 | 2026-12-06 | 计划变更 | 第 1 阶段提前到 12-06 晚开始；由我自主推进，只在需要超级用户权限、改动已定安全设计、新增计划外依赖、或出现无法解释的测试失败时停下 | 按你的指示 |
+| L2 | 2026-12-06 | T3 | 关闭思考模式的参数：`extra_body={"thinking": {"type": "disabled"}}`，参考 my_first_agent 的 deepseek_options()（只读，未改动该项目） | 待用真实调用验证 |
