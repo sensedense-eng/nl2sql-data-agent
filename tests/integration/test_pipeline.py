@@ -97,6 +97,16 @@ def test_timeout_records_security_event(settings, catalog):
     assert ("timeout", "57014") in trace_of(r.run_id)[2]
 
 
+def test_limit_reached_only_when_guard_imposed_limit(settings, catalog):
+    with make(settings, catalog, ["```sql\nSELECT order_id FROM olist.orders\n```",
+                                  "```sql\nSELECT order_id FROM olist.orders LIMIT 10\n```",
+                                  "```sql\nSELECT order_id FROM olist.orders LIMIT 5000\n```"]) as p:
+        added, explicit, capped = (p.ask("q", "hq") for _ in range(3))
+    assert (added.execution.row_count, added.limit_reached) == (1000, True)
+    assert (explicit.execution.row_count, explicit.limit_reached) == (10, False)
+    assert (capped.execution.row_count, capped.limit_reached) == (1000, True)
+
+
 def test_no_secrets_in_trace(settings, catalog):
     with make(settings, catalog, ["```sql\nSELECT 1\n```"]) as p:
         r = p.ask("q", "hq")

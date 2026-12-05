@@ -38,6 +38,8 @@ class RunResult:
     completion_tokens: int | None = None
     trace_error: str | None = None
     rewrites: list[str] = field(default_factory=list)
+    # True when the guard imposed or lowered the LIMIT and the result filled it: rows may be missing
+    limit_reached: bool = False
 
 
 def load_catalog(settings: Settings, role: str) -> Catalog:
@@ -156,7 +158,17 @@ class Pipeline:
             status = TIMEOUT if ex.error_class in {"timeout", "lock_timeout"} else ERROR
             return self._finish(run, res, status, ex.error_class, ex.error_message)
         run.row_count = ex.row_count
+        imposed = self._imposed_limit(res.rewrites)
+        res.limit_reached = imposed is not None and ex.row_count >= imposed
         return self._finish(run, res, OK if ex.row_count else EMPTY, None, "")
+
+    def _imposed_limit(self, rewrites: list[str]) -> int | None:
+        for rw in rewrites:
+            if rw.startswith("G10: added LIMIT"):
+                return self.policy.default_limit
+            if rw.startswith("G10: LIMIT") and "capped" in rw:
+                return self.policy.max_limit
+        return None
 
     def _finish(self, run: RunTrace, res: RunResult, status: str, code: str | None, message: str) -> RunResult:
         run.status, run.error_code = status, code

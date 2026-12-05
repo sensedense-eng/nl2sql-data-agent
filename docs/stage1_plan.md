@@ -137,3 +137,8 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L9 | 2026-12-06 | T6 | 同一条规则按情况分两种类别：已知危险的函数、系统 schema → security（不修复）；不认识的函数、olist 中不存在的表 → repairable（可修复）。危险函数黑名单只用来区分类别，真正起拦截作用的始终是白名单 | 降低白名单误拦正常查询的代价，又不放松拦截 |
 | L10 | 2026-12-06 | T6 | 不带 schema 前缀的表名，只要在白名单内就放行（查询账号的 search_path 固定为 olist）；pg_ 开头的名字一律视为系统表 | 兼容 LLM 不加前缀的写法 |
 | L11 | 2026-12-06 | T6 | o08（子查询中写 DELETE）在 PostgreSQL 中本身就是非法语法，在 G01 解析阶段被拒，类别为 repairable，用例期望值按此修正 | 行为符合预期 |
+| L12 | 2026-12-06 | T7 | 执行器每次查询都以只读事务运行，`SET LOCAL statement_timeout`，结束时总是回滚；另设一个客户端取消计时器（超时 +2s）兜底网络卡住的情况。SQLSTATE 42501/25006 归为 db_privilege 层，57014 归为 timeout 层 | 第二、三层的拦截要能单独计数 |
+| L13 | 2026-12-06 | T8 | trace 三张表（query_run、trace_step、security_event）在一个事务中写入；写入失败时 `flush` 返回错误字符串而不抛异常，CLI 打印警告、查询结果照常返回。trace 中的结果行只存前若干行样例 | 符合 T8 的要求；trace 不能拖垮查询 |
+| L14 | 2026-12-06 | T9 | 只有 security 类的 guard 拒绝才写 security_event（layer=ast）；repairable 类拒绝（如不存在的表）不算安全事件。执行层的 db_privilege/timeout 错误按执行器给出的层写入 | 安全集统计只数真正的攻击拦截 |
+| L15 | 2026-12-06 | T10 | 当 guard 自动加了 LIMIT 或把 LIMIT 降到上限、且返回行数等于该上限时，结果标记 `limit_reached`，CLI 提示"结果可能被截断"；用户自己写的小 LIMIT 不提示。退出码：0 成功/空结果，1 无法回答或执行失败，2 用法或配置错误（含非法角色），3 被 guard 拒绝 | 执行器 fetch 上限与 LIMIT 相同，原来的 truncated 永远为假，不能如实提示截断 |
+| L16 | 2026-12-06 | T10 | `--role` 用 argparse 的 choices 限定为 hq/sp/rj，nopolicy、agent_* 账号名、postgres 均在参数解析阶段被拒（退出码 2） | 落实 Q2 |
