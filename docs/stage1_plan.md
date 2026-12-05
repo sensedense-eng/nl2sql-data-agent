@@ -128,3 +128,6 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 |---|---|---|---|---|
 | L1 | 2026-12-06 | 计划变更 | 第 1 阶段提前到 12-06 晚开始；由我自主推进，只在需要超级用户权限、改动已定安全设计、新增计划外依赖、或出现无法解释的测试失败时停下 | 按你的指示 |
 | L2 | 2026-12-06 | T3 | 关闭思考模式的参数：`extra_body={"thinking": {"type": "disabled"}}`，参考 my_first_agent 的 deepseek_options()（只读，未改动该项目） | 待用真实调用验证 |
+| L3 | 2026-12-06 | T3 | 已核实官方文档（guides/thinking_mode、api/create-chat-completion）：`thinking.type` 只有 `enabled` / `disabled` 两个值，并且优先于 `reasoning_effort`；思考模式下 temperature 不起作用。客户端每次请求都显式传入 `thinking`，不依赖服务端默认值（默认是开启） | 避免默认值改变时行为悄悄变化 |
+| L4 | 2026-12-06 | T3 | SDK 在连接错误、5xx、429 时重试 1 次，401/400 不重试；错误信息中的 Key 会被替换掉 | 计划要求"网络错误重试 1 次" |
+| L5 | 2026-12-06 | T3 | 单元测试用 openai 自带的 httpx2 MockTransport 模拟 HTTP，没有新增依赖 | 不引入计划外依赖 |
