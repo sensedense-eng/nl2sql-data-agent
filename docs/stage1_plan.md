@@ -150,3 +150,6 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L22 | 2026-12-06 | T15 | CI 中超级用户密码只放在 setup 这一步的环境变量里（比计划中的 job 级更窄），测试步骤拿不到；actions 按 commit SHA 固定版本；checkout 设置 `persist-credentials: false`。**CI 尚未真正运行过**（需要 push，按你的要求没有 push） | 最小权限，防供应链篡改 |
 | L23 | 2026-12-06 | T16 | `scan_secrets.py --tree REV` 扫描某个提交中的全部文件，只读 git 对象，不读工作区；版本号无效时退出码为 2 | CI 和 push 前都可以用 |
 | L24 | 2026-12-06 | T17 | 新起草 17 道金标题（g01–g17），加上原有 3 道陷阱题共 20 道，全部未签字。新增两道陷阱题：g03（订单数按 order_id 去重，不能数明细行）和 g14（客户按 customer_unique_id 识别；按 customer_id 的错误写法结果为 0）。g09 的评价数按 review_id 去重（已核实每个 review_id 只对应一个分数）。g11、g13 以 agent_sp 身份作答，g12 以 agent_rj 身份作答，题面不写州名，由 RLS 限定范围。测试锁定两点：每道题的 gold_sql 都能通过 guard（只允许自动补 LIMIT 这一种改写）；guard 重新生成的 SQL 与原 SQL 结果逐行相同 | guard 拒绝 gold SQL 或改变其语义时，评测会失真 |
+| L25 | 2026-12-06 | T18 | 金标题 EX 的定义：预测结果与 gold 结果作为"行的多重集合"相等，忽略列名，但列的顺序和每个值都要一致；数值统一转为浮点数并保留 6 位小数比较（只为抹平 Decimal 与 float 的表示差异，题面规定的保留位数照样要遵守）；布尔值单独标记，不会与 1/0 相等。另外记录 EX-ordered（行顺序也一致）。不设通过门槛。`eval/run_golden.py` 和 e2e 测试只运行已签字的题目；夹具测试用 FakeLLM 回放 gold SQL（EX 应全对）和 naive SQL（EX 应全错），来验证评测器本身 | 评测器先自证正确，再用于评测 LLM |
+| L26 | 2026-12-06 | T18 | 第 1 阶段小结中的指标由 `eval/report_stage1.py --write` 从 `eval_run` 生成，只取 git 工作区干净时的最新一次运行；说明文字由人工撰写，但其中不写任何数字 | 数字可追溯、可复现 |
+| L27 | 2026-12-06 | T18 | LLM 响应中记录 `reasoning_content` 的长度（`reasoning_chars`），关闭 thinking 时应为 0，冒烟测试会断言这一点 | 实测确认 thinking 确实已关闭 |
