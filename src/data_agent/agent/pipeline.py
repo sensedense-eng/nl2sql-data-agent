@@ -33,6 +33,7 @@ class RunResult:
     execution: ExecResult | None = None
     error_code: str | None = None
     message: str = ""
+    llm_provider: str | None = None
     llm_model: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -83,7 +84,8 @@ class Pipeline:
 
     def config_snapshot(self) -> dict[str, Any]:
         llm_model = getattr(self.llm, "model", None)
-        return {"stage": 1, "prompt_version": generator.PROMPT_VERSION, "llm_model": llm_model,
+        return {"stage": 1, "prompt_version": generator.PROMPT_VERSION,
+                "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
                 "thinking": getattr(self.llm, "thinking", None), "retrieval": False, "fewshot": False,
                 "repair_on_error": False, "repair_on_empty": False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
@@ -104,12 +106,13 @@ class Pipeline:
             run.step("generate", input={"question": question}, error=str(e), duration_ms=_ms(t0))
             return self._finish(run, res, LLM_ERROR, "llm_error", str(e))
         resp, ext = gen.response, gen.extraction
+        res.llm_provider = resp.provider
         res.llm_model, res.prompt_tokens, res.completion_tokens = resp.response_model, resp.prompt_tokens, resp.completion_tokens
         run.prompt_tokens, run.completion_tokens = resp.prompt_tokens, resp.completion_tokens
         run.step("generate", input={"question": question, "prompt_version": generator.PROMPT_VERSION},
                  output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
-                         "request_model": resp.request_model, "response_model": resp.response_model,
-                         "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars,
+                         "provider": resp.provider, "request_model": resp.request_model, "response_model": resp.response_model,
+                         "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars, "reasoning_tokens": resp.reasoning_tokens,
                          "finish_reason": resp.finish_reason},
                  duration_ms=resp.latency_ms,
                  tokens=(resp.prompt_tokens or 0) + (resp.completion_tokens or 0))
@@ -124,7 +127,8 @@ class Pipeline:
         """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
         resolve_role(role)
         run = RunTrace(source=self.source, role=role, question=None,
-                       config={**self.config_snapshot(), "llm_model": None, "use_guard": use_guard},
+                       config={**self.config_snapshot(), "llm_provider": None, "llm_model": None, "thinking": None,
+                               "use_guard": use_guard},
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, generated_sql=sql)
         run.attempts = 1

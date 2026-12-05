@@ -1,4 +1,4 @@
-"""DeepSeekClient against a mocked HTTP transport (no network)."""
+"""OpenAICompatClient against a mocked HTTP transport (no network), for both providers."""
 from __future__ import annotations
 
 import json
@@ -7,46 +7,79 @@ import httpx2
 import openai
 import pytest
 
-from data_agent.config import Secret, Settings
-from data_agent.llm.client import DeepSeekClient, FakeLLM, LLMError, thinking_options
+from data_agent.config import PROVIDERS, ConfigError, Secret, Settings
+from data_agent.llm.client import FakeLLM, LLMError, OpenAICompatClient, thinking_options
 
 KEY = "sk-" + "unit0test0key0do0not0leak0"
 
 
-def settings(thinking=False, model="model-from-env"):
-    return Settings(deepseek_api_key=Secret(KEY), deepseek_base_url="https://api.example.test",
-                    deepseek_model=model, deepseek_thinking=thinking, pg_host="x", pg_port=1,
-                    passwords={})
+def settings(provider="deepseek", thinking=None, model="model-from-env"):
+    return Settings(llm_provider=provider, llm_thinking=thinking or PROVIDERS[provider].default_thinking,
+                    api_keys={provider: Secret(KEY)},
+                    base_urls={n: "https://api.example.test/v1/" for n in PROVIDERS},
+                    models={provider: model}, pg_host="x", pg_port=1, passwords={})
 
 
 def client_with(handler, **kw):
     http = openai.DefaultHttpxClient(transport=httpx2.MockTransport(handler))
-    return DeepSeekClient(settings(**kw), http_client=http, timeout_s=5)
+    return OpenAICompatClient(settings(**kw), http_client=http, timeout_s=5)
 
 
-def ok_body(model="served-model-v9"):
+def ok_body(model="served-model-v9", reasoning_tokens=None):
+    usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+    if reasoning_tokens is not None:
+        usage["completion_tokens_details"] = {"reasoning_tokens": reasoning_tokens}
     return {"id": "x", "object": "chat.completion", "created": 0, "model": model,
             "choices": [{"index": 0, "finish_reason": "stop",
                          "message": {"role": "assistant", "content": "```sql\nSELECT 1\n```"}}],
-            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}
+            "usage": usage}
 
 
-def test_request_uses_env_model_and_disables_thinking():
+def capture(reasoning_tokens=None, **kw):
     seen = {}
 
     def handler(request):
         seen["body"] = json.loads(request.content)
         seen["auth"] = request.headers.get("authorization")
-        return httpx2.Response(200, json=ok_body())
+        seen["url"] = str(request.url)
+        return httpx2.Response(200, json=ok_body(reasoning_tokens=reasoning_tokens))
 
-    r = client_with(handler).complete([{"role": "user", "content": "hi"}])
+    r = client_with(handler, **kw).complete([{"role": "user", "content": "hi"}])
+    return seen, r
+
+
+def test_deepseek_default_disables_thinking():
+    seen, r = capture(provider="deepseek")
     assert seen["body"]["model"] == "model-from-env"
     assert seen["body"]["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in seen["body"]
     assert seen["body"]["temperature"] == 0.0
+    assert seen["url"] == "https://api.example.test/v1/chat/completions"
     assert r.text.startswith("```sql") and r.request_model == "model-from-env"
     assert r.response_model == "served-model-v9"          # recorded as reported by the API
-    assert (r.prompt_tokens, r.completion_tokens) == (11, 7) and r.thinking is False
-    assert r.reasoning_chars == 0
+    assert (r.prompt_tokens, r.completion_tokens) == (11, 7)
+    assert (r.provider, r.thinking, r.reasoning_chars, r.reasoning_tokens) == ("deepseek", "off", 0, None)
+
+
+def test_deepseek_thinking_level_sends_both_fields():
+    seen, r = capture(provider="deepseek", thinking="high")
+    assert seen["body"]["thinking"] == {"type": "enabled"} and seen["body"]["reasoning_effort"] == "high"
+    assert r.thinking == "high"
+
+
+def test_gemini_default_is_lowest_effort_and_no_thinking_config():
+    seen, r = capture(provider="gemini", reasoning_tokens=42)
+    assert seen["body"]["reasoning_effort"] == "low"
+    assert "thinking" not in seen["body"] and "extra_body" not in seen["body"]
+    assert "google" not in seen["body"]           # reasoning_effort and thinking_config cannot be combined
+    assert (r.provider, r.thinking, r.reasoning_tokens) == ("gemini", "low", 42)
+
+
+def test_one_client_class_for_both_providers():
+    assert thinking_options("gemini", "medium") == {"reasoning_effort": "medium"}
+    assert thinking_options("deepseek", "off") == {"extra_body": {"thinking": {"type": "disabled"}}}
+    with pytest.raises(ValueError):
+        thinking_options("other", "low")
 
 
 def test_reasoning_content_length_recorded():
@@ -55,19 +88,18 @@ def test_reasoning_content_length_recorded():
         body["choices"][0]["message"]["reasoning_content"] = "step by step"
         return httpx2.Response(200, json=body)
 
-    assert client_with(handler, thinking=True).complete([{"role": "user", "content": "hi"}]).reasoning_chars == 12
+    r = client_with(handler, thinking="low").complete([{"role": "user", "content": "hi"}])
+    assert r.reasoning_chars == 12
 
 
-def test_thinking_on_is_explicit():
-    seen = {}
-
+def test_list_models():
     def handler(request):
-        seen["body"] = json.loads(request.content)
-        return httpx2.Response(200, json=ok_body())
+        assert request.url.path.endswith("/models")
+        return httpx2.Response(200, json={"object": "list", "data": [
+            {"id": "m-b", "object": "model", "created": 0, "owned_by": "x"},
+            {"id": "m-a", "object": "model", "created": 0, "owned_by": "x"}]})
 
-    client_with(handler, thinking=True).complete([{"role": "user", "content": "hi"}])
-    assert seen["body"]["thinking"] == {"type": "enabled"}
-    assert thinking_options(False) == {"thinking": {"type": "disabled"}}
+    assert client_with(handler, provider="gemini").list_models() == ["m-a", "m-b"]
 
 
 def test_retries_once_then_fails_without_leaking_key():
@@ -95,10 +127,10 @@ def test_auth_error_not_retried():
     assert len(calls) == 1
 
 
-def test_missing_model_is_config_error():
-    from data_agent.config import ConfigError
-    with pytest.raises(ConfigError, match="DEEPSEEK_MODEL"):
-        DeepSeekClient(settings(model=None))
+@pytest.mark.parametrize("provider,model_key", [("deepseek", "DEEPSEEK_MODEL"), ("gemini", "GEMINI_MODEL")])
+def test_missing_model_is_config_error(provider, model_key):
+    with pytest.raises(ConfigError, match=model_key):
+        OpenAICompatClient(settings(provider=provider, model=None))
 
 
 def test_fake_llm_scripted_and_exhaustion(tmp_path):

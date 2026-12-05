@@ -80,6 +80,6 @@ def test_missing_llm_key_is_config_error(tmp_path, monkeypatch):
     env_code = subprocess.run(
         [sys.executable, "-m", "data_agent", "ask", "q", "--role", "hq", "--no-trace"],
         capture_output=True, cwd=ROOT, timeout=120,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8", "DEEPSEEK_API_KEY": ""})
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "LLM_PROVIDER": "gemini", "GEMINI_API_KEY": ""})
     assert env_code.returncode == 2
-    assert "DEEPSEEK_API_KEY" in env_code.stderr.decode("utf-8")
+    assert "GEMINI_API_KEY" in env_code.stderr.decode("utf-8")

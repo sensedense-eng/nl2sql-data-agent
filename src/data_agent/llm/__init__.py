@@ -1,3 +1,3 @@
-from data_agent.llm.client import DeepSeekClient, FakeLLM, LLMClient, LLMError, LLMResponse
+from data_agent.llm.client import FakeLLM, LLMClient, LLMError, LLMResponse, OpenAICompatClient
 
-__all__ = ["DeepSeekClient", "FakeLLM", "LLMClient", "LLMError", "LLMResponse"]
+__all__ = ["FakeLLM", "LLMClient", "LLMError", "LLMResponse", "OpenAICompatClient"]

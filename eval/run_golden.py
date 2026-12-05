@@ -1,4 +1,4 @@
-"""Run the signed Olist golden questions through the pipeline with the real LLM (DEEPSEEK_* in .env).
+"""Run the signed Olist golden questions through the pipeline with the real LLM (LLM_PROVIDER and its keys in .env).
 
     python eval/run_golden.py              # all signed items (eval/olist_golden.yaml)
     python eval/run_golden.py --only g01_monthly_orders_2017
@@ -12,7 +12,7 @@ import sys
 
 from data_agent.config import load_settings
 from data_agent.evaluation.golden import render, run_golden
-from data_agent.llm.client import DeepSeekClient
+from data_agent.llm.client import OpenAICompatClient
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", nargs="*")
     args = ap.parse_args(argv)
     settings = load_settings()
-    run = run_golden(settings, DeepSeekClient(settings), only=set(args.only) if args.only else None)
+    run = run_golden(settings, OpenAICompatClient(settings), only=set(args.only) if args.only else None)
     render(run)
     return 0
 

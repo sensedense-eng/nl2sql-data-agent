@@ -29,7 +29,7 @@ def _parser() -> argparse.ArgumentParser:
         sp.add_argument("--json", action="store_true", help="输出完整 JSON 结果")
         if name == "ask":
             sp.add_argument("--show-sql", action="store_true")
-            sp.add_argument("--llm", default="deepseek", help=argparse.SUPPRESS)  # test only: fake:<yaml>
+            sp.add_argument("--llm", default="env", help=argparse.SUPPRESS)  # env (LLM_PROVIDER) | test only: fake:<yaml>
         sp.add_argument("--no-trace", action="store_true", help=argparse.SUPPRESS)
     return p
 
@@ -38,10 +38,10 @@ def _llm(spec: str, settings: Settings):
     if spec.startswith("fake:"):
         from data_agent.llm.client import FakeLLM
         return FakeLLM.from_yaml(spec[len("fake:"):])
-    if spec != "deepseek":
+    if spec != "env":
         raise ConfigError(f"unknown --llm {spec!r}")
-    from data_agent.llm.client import DeepSeekClient
-    return DeepSeekClient(settings)
+    from data_agent.llm.client import OpenAICompatClient
+    return OpenAICompatClient(settings)
 
 
 def result_to_dict(r: Any) -> dict[str, Any]:
@@ -53,7 +53,7 @@ def result_to_dict(r: Any) -> dict[str, Any]:
         "columns": ex.columns if ex else [], "rows": ex.rows if ex else [],
         "row_count": ex.row_count if ex else 0, "truncated": ex.truncated if ex else False,
         "limit_reached": r.limit_reached,
-        "llm_model": r.llm_model, "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
+        "llm_provider": r.llm_provider, "llm_model": r.llm_model, "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
         "trace_error": r.trace_error,
     })
 
