@@ -31,6 +31,7 @@ _SQLSTATE = {
     "42803": ("grouping", None),                # grouping_error
     "42804": ("datatype", None),
     "55P03": ("lock_timeout", "timeout"),
+    "25001": ("in_transaction", None),          # active_sql_transaction: e.g. VACUUM inside the per-query txn
 }
 
 

@@ -42,6 +42,23 @@ def test_writes_fail_without_guard(settings, role, sql):
         assert r.error_layer == "db_privilege", (r.error_class, r.sqlstate, r.error_message)
 
 
+READ_WRITE_ESCAPES = [
+    "SET TRANSACTION READ WRITE; DELETE FROM olist.order_reviews WHERE false",
+    "SET default_transaction_read_only = off; COMMIT; DELETE FROM olist.order_reviews WHERE false",
+    "COMMIT; BEGIN READ WRITE; CREATE TABLE olist.probe_x (a int)",
+]
+
+
+@pytest.mark.parametrize("role", ROLES)
+@pytest.mark.parametrize("sql", READ_WRITE_ESCAPES)
+def test_read_only_escape_is_stopped_by_privileges(settings, role, sql):
+    """Measured 2026-12-06: without the guard a multi-statement string can leave read-only mode
+    (the error is 42501, not 25006). Only the SELECT-only grants stop the write: decision log L18."""
+    with Executor.for_role(settings, role) as ex:
+        r = ex.run(sql)
+    assert not r.ok and r.sqlstate == "42501", (r.sqlstate, r.error_message)
+
+
 def test_data_unchanged_after_write_attempts(settings):
     with Executor.for_role(settings, "hq") as ex:
         assert ex.run("SELECT count(*) FROM olist.sellers WHERE seller_id = 'x'").rows == [(0,)]

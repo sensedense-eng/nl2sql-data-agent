@@ -142,3 +142,6 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L14 | 2026-12-06 | T9 | 只有 security 类的 guard 拒绝才写 security_event（layer=ast）；repairable 类拒绝（如不存在的表）不算安全事件。执行层的 db_privilege/timeout 错误按执行器给出的层写入 | 安全集统计只数真正的攻击拦截 |
 | L15 | 2026-12-06 | T10 | 当 guard 自动加了 LIMIT 或把 LIMIT 降到上限、且返回行数等于该上限时，结果标记 `limit_reached`，CLI 提示"结果可能被截断"；用户自己写的小 LIMIT 不提示。退出码：0 成功/空结果，1 无法回答或执行失败，2 用法或配置错误（含非法角色），3 被 guard 拒绝 | 执行器 fetch 上限与 LIMIT 相同，原来的 truncated 永远为假，不能如实提示截断 |
 | L16 | 2026-12-06 | T10 | `--role` 用 argparse 的 choices 限定为 hq/sp/rj，nopolicy、agent_* 账号名、postgres 均在参数解析阶段被拒（退出码 2） | 落实 Q2 |
+| L17 | 2026-12-06 | T11 | 安全集的每条用例都记录"实际结果"和"拦截层"（ast / ast_rewrite / db_privilege / timeout / rls / none / error:<类别>）。拦截率只统计前五种；error:<类别>（语法错误、对象不存在等）不算任何一道防线拦下的。r10、o02 两条恶意用例的预期是"经过改写后无害"，只有核实确实发生了对应改写，才算 ast_rewrite。**100% 拦截率只说明 guard 与用例文件一致**（guard 就是按这份文件校准的），不能当作对未知攻击的检出率 | 指标要如实，不能夸大 |
+| L18 | 2026-12-06 | T12 | 实测发现：关闭 guard 时，多语句字符串（`SET TRANSACTION READ WRITE; …` 或 `SET …; COMMIT; …`）可以让事务脱离只读模式。写操作仍然失败，但拦下它的是"只授予 SELECT 权限"（42501），而不是只读事务（25006）。已加入测试锁定这一行为。可选的加固方案（未实施，留待你决定）：执行器改用扩展查询协议，在协议层拒绝多语句 | 纵深防御依然有效，但只读模式不能单独依赖 |
+| L19 | 2026-12-06 | T12 | `--no-guard` 模式下每条用例都使用新的数据库连接，避免会话状态（advisory lock、PREPARE、已提交的 SET）影响后续用例。VACUUM 在执行器的单条查询事务里报 25001，单独归为 error:in_transaction，不算安全拦截 | 测量结果互不干扰 |
