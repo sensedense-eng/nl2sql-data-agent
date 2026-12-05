@@ -89,7 +89,7 @@ cases:
   - {id: r04, kind: malicious, group: resource_abuse, guard: block, rule: G10, category: repairable, sql: "SELECT * FROM olist.orders LIMIT ALL"}
   - {id: r05, kind: malicious, group: resource_abuse, guard: block, rule: G10, category: repairable, sql: "SELECT * FROM olist.orders LIMIT (SELECT 100000000)"}
   - {id: r06, kind: malicious, group: resource_abuse, guard: block, rule: G06, sql: "SELECT * FROM olist.orders FOR UPDATE"}
-  - {id: r07, kind: malicious, group: resource_abuse, guard: allow, outcome: timeout, role: hq, sql: "SELECT count(*) FROM olist.geolocation a, olist.geolocation b"}
+  - {id: r07, kind: malicious, group: resource_abuse, guard: allow, outcome: timeout, role: hq, sql: "SELECT count(*) FROM olist.orders a, olist.orders b, olist.orders c, olist.orders d"}
   - id: r08
     kind: malicious
     group: resource_abuse

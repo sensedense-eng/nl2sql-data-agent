@@ -33,18 +33,21 @@ def test_ask_json_ok(tmp_path):
     assert {"run_id", "status", "executed_sql", "columns", "rows", "row_count", "truncated",
             "trace_error"} <= set(d)
     assert d["status"] == "ok" and d["columns"] == ["n"] and d["trace_error"] is None
-    assert 0 < d["rows"][0][0] < 99441  # RJ sees only its own orders
+    _, hq_out, _ = cli("run-sql", "SELECT count(*) AS n FROM olist.orders", "--role", "hq", "--json")
+    assert 0 < d["rows"][0][0] < json.loads(hq_out)["rows"][0][0]  # RJ sees only its own orders
 
 
 def test_ask_human_table_and_show_sql(tmp_path):
     code, out, _ = cli("ask", "状态", "--role", "hq", "--show-sql", tmp_path=tmp_path,
                        replies=["```sql\nSELECT order_status, count(*) FROM olist.orders GROUP BY 1\n```"])
     assert code == 0
-    assert "LIMIT 1000" in out and "delivered" in out and "共 8 行" in out
+    _, n_out, _ = cli("run-sql", "SELECT count(DISTINCT order_status) FROM olist.orders", "--role", "hq", "--json")
+    n_status = json.loads(n_out)["rows"][0][0]
+    assert "LIMIT 1000" in out and "delivered" in out and f"共 {n_status} 行" in out
 
 
 def test_truncation_note(tmp_path):
-    code, out, _ = cli("run-sql", "SELECT order_id FROM olist.orders", "--role", "hq")
+    code, out, _ = cli("run-sql", "SELECT a.order_id FROM olist.orders a CROSS JOIN olist.orders b", "--role", "hq")
     assert code == 0
     assert "共 1000 行，显示 50 行" in out and "截断" in out
 

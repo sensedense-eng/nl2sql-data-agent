@@ -15,9 +15,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from setup_db import OLIST_TABLES  # noqa: E402
+from setup_db import OLIST_TABLES, data_dir  # noqa: E402
 
-RAW = ROOT / "data" / "raw"
+RAW = data_dir()  # $DATA_AGENT_DATA_DIR: must be the directory the database was loaded from
 pytestmark = pytest.mark.integration
 
 PRIMARY_KEYS = {

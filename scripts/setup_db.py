@@ -43,6 +43,15 @@ LOGIN_ROLES = {  # role -> .env key
 DATABASES = {"olist": "olist_owner", "agent_meta": "meta_rw"}
 
 # table -> (csv file, columns in CSV order). Header is checked against this before COPY.
+def data_dir() -> Path:
+    """CSV directory: $DATA_AGENT_DATA_DIR (relative paths are taken from the repo root), else data/raw."""
+    raw = os.environ.get("DATA_AGENT_DATA_DIR")
+    if not raw:
+        return ROOT / "data" / "raw"
+    p = Path(raw)
+    return p if p.is_absolute() else ROOT / p
+
+
 OLIST_TABLES: dict[str, tuple[str, list[str]]] = {
     "customers": ("olist_customers_dataset.csv", [
         "customer_id", "customer_unique_id", "customer_zip_code_prefix",
@@ -183,7 +192,7 @@ def main() -> int:
     ap.add_argument("--host", default=os.environ.get("PGHOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("PGPORT", "5432")))
     ap.add_argument("--superuser", default=os.environ.get("PGUSER", "postgres"))
-    ap.add_argument("--data-dir", default=str(ROOT / "data" / "raw"))
+    ap.add_argument("--data-dir", default=str(data_dir()), help="default: $DATA_AGENT_DATA_DIR or data/raw")
     args = ap.parse_args()
 
     if not os.environ.get("PGPASSWORD"):

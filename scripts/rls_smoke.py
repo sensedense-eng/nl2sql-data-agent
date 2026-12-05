@@ -3,7 +3,7 @@
 olist_owner is NOLOGIN and the tables use FORCE ROW LEVEL SECURITY, so the owner cannot be
 used as the reference. Two independent references are used instead:
   1. agent_hq (policy USING (true)) with an explicit WHERE customer_state = ...
-  2. counts computed straight from the CSV files in data/raw (no database involved).
+  2. counts computed straight from the CSV files in $DATA_AGENT_DATA_DIR (default data/raw).
 
     .venv\\Scripts\\python.exe scripts\\rls_smoke.py
 """
@@ -19,7 +19,10 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV = dotenv_values(ROOT / ".env")
-RAW = ROOT / "data" / "raw"
+sys.path.insert(0, str(ROOT / "scripts"))
+from setup_db import data_dir  # noqa: E402
+
+RAW = data_dir()
 KEYS = {"agent_hq": "AGENT_HQ_PASSWORD", "agent_sp": "AGENT_SP_PASSWORD", "agent_rj": "AGENT_RJ_PASSWORD"}
 SCOPE = {"agent_sp": "SP", "agent_rj": "RJ"}
 

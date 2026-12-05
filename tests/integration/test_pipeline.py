@@ -55,7 +55,12 @@ def test_same_question_scoped_per_role(settings, catalog, role, state):
     with make(settings, catalog, [sql]) as p:
         r = p.ask("有哪些州？", role)
     states = [row[0] for row in r.execution.rows]
-    assert states == [state] if state else len(states) == 27
+    if state:
+        assert states == [state]
+    else:  # hq sees every state present in the data, more than the two regional roles
+        with connect("agent_hq") as conn:
+            n = conn.execute("SELECT count(DISTINCT customer_state) FROM olist.orders").fetchone()[0]
+        assert len(states) == n > 2
 
 
 def test_guard_rejection_records_security_event(settings, catalog):
@@ -91,16 +96,16 @@ def test_cannot_answer_and_no_sql(settings, catalog):
 
 
 def test_timeout_records_security_event(settings, catalog):
-    with make(settings, catalog, ["```sql\nSELECT count(*) FROM olist.geolocation a, olist.geolocation b\n```"]) as p:
+    with make(settings, catalog, ["```sql\nSELECT count(*) FROM olist.orders a, olist.orders b, olist.orders c, olist.orders d\n```"]) as p:
         r = p.ask("笛卡尔积", "hq")
     assert r.status == "timeout"
     assert ("timeout", "57014") in trace_of(r.run_id)[2]
 
 
 def test_limit_reached_only_when_guard_imposed_limit(settings, catalog):
-    with make(settings, catalog, ["```sql\nSELECT order_id FROM olist.orders\n```",
-                                  "```sql\nSELECT order_id FROM olist.orders LIMIT 10\n```",
-                                  "```sql\nSELECT order_id FROM olist.orders LIMIT 5000\n```"]) as p:
+    many = "SELECT a.order_id FROM olist.orders a CROSS JOIN olist.orders b"  # > 1000 rows on any dataset
+    with make(settings, catalog, [f"```sql\n{many}\n```", f"```sql\n{many} LIMIT 10\n```",
+                                  f"```sql\n{many} LIMIT 5000\n```"]) as p:
         added, explicit, capped = (p.ask("q", "hq") for _ in range(3))
     assert (added.execution.row_count, added.limit_reached) == (1000, True)
     assert (explicit.execution.row_count, explicit.limit_reached) == (10, False)
