@@ -40,7 +40,7 @@ class LLMResponse:
 
 
 class LLMClient(Protocol):
-    def complete(self, messages: list[dict[str, str]], *, temperature: float = 0.0) -> LLMResponse: ...
+    def complete(self, messages: list[dict[str, str]]) -> LLMResponse: ...
 
 
 def thinking_options(provider: str, level: str) -> dict[str, Any]:
@@ -70,6 +70,7 @@ class OpenAICompatClient:
         self.model = cfg.model
         self.thinking = cfg.thinking
         self.base_url = cfg.base_url
+        self.temperature = cfg.temperature  # None: not sent (provider ignores / deprecates it)
         self._client = OpenAI(
             api_key=self._secret,
             base_url=cfg.base_url,
@@ -81,13 +82,14 @@ class OpenAICompatClient:
     def _scrub(self, text: str) -> str:
         return text.replace(self._secret, "***") if self._secret else text
 
-    def complete(self, messages: list[dict[str, str]], *, temperature: float = 0.0) -> LLMResponse:
+    def complete(self, messages: list[dict[str, str]]) -> LLMResponse:
         t0 = time.perf_counter()
+        sampling = {} if self.temperature is None else {"temperature": self.temperature}
         try:
             resp = self._client.chat.completions.create(
                 model=self.model,
                 messages=messages,  # type: ignore[arg-type]
-                temperature=temperature,
+                **sampling,
                 **thinking_options(self.provider, self.thinking),
             )
         except Exception as e:  # noqa: BLE001 - normalise every SDK/transport error
@@ -126,6 +128,7 @@ class FakeLLM:
     model: str = "fake-llm"
     provider: str = "fake"
     thinking: str = "n/a"
+    temperature: float | None = None
     calls: list[list[dict[str, str]]] = field(default_factory=list)
 
     @classmethod
@@ -134,7 +137,7 @@ class FakeLLM:
         replies = data["replies"] if isinstance(data, dict) else data
         return cls(replies=[str(r) for r in replies])
 
-    def complete(self, messages: list[dict[str, str]], *, temperature: float = 0.0) -> LLMResponse:
+    def complete(self, messages: list[dict[str, str]]) -> LLMResponse:
         self.calls.append(messages)
         if len(self.calls) > len(self.replies):
             raise LLMError("FakeLLM ran out of scripted replies")

@@ -45,14 +45,17 @@ class ProviderSpec:
     default_base_url: str
     thinking_levels: tuple[str, ...]
     default_thinking: str  # lowest level, used during development
+    # Sampling temperature sent with every request; None = not sent. Gemini 3.6+/4 docs: "Remove temperature,
+    # top_p and top_k from requests" (in-range values are ignored by the server), decision log L33.
+    temperature: float | None
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
     "gemini": ProviderSpec("gemini", "GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_BASE_URL",
                            "https://generativelanguage.googleapis.com/v1beta/openai/",
-                           ("minimal", "low", "medium", "high", "xhigh"), "low"),
+                           ("minimal", "low", "medium", "high", "xhigh"), "low", None),
     "deepseek": ProviderSpec("deepseek", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",
-                             "https://api.deepseek.com", ("off", "low", "high", "max"), "off"),
+                             "https://api.deepseek.com", ("off", "low", "high", "max"), "off", 0.0),
 }
 
 
@@ -63,6 +66,7 @@ class LLMConfig:
     api_key: "Secret" = field(repr=False)
     model: str
     thinking: str
+    temperature: float | None
 
 
 class ConfigError(Exception):
@@ -129,7 +133,7 @@ class Settings:
             raise ConfigError(f"missing in .env: {', '.join(missing)}")
         thinking = self.llm_thinking if name == self.llm_provider else spec.default_thinking
         return LLMConfig(name, self.base_urls[name], self.api_keys[name], self.models[name],  # type: ignore[arg-type]
-                         thinking or spec.default_thinking)
+                         thinking or spec.default_thinking, spec.temperature)
 
     def password(self, account: str) -> Secret:
         key = PASSWORD_KEYS.get(account)

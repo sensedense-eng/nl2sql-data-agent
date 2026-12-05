@@ -59,5 +59,5 @@ def extract_sql(text: str) -> Extraction:
 
 def generate(llm: LLMClient, question: str, schema_text: str) -> Generation:
     messages = build_messages(question, schema_text)
-    resp = llm.complete(messages, temperature=0.0)
+    resp = llm.complete(messages)  # temperature: per provider (config.PROVIDERS)
     return Generation(extract_sql(resp.text), resp, messages)

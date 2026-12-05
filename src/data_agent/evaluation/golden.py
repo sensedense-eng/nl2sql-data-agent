@@ -135,10 +135,10 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
         conn.execute(
             """INSERT INTO meta.eval_run (eval_run_id, kind, dataset, dataset_sha256, subset_spec, config_name, config,
                    repeat_index, git_commit, git_dirty, llm_model, temperature, n_total)
-               VALUES (%s, 'olist_golden', %s, %s, %s, %s, %s, 1, %s, %s, %s, 0, %s)""",
+               VALUES (%s, 'olist_golden', %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s)""",
             (eval_run_id, "eval/olist_golden.yaml" + (" + draft" if include_unsigned else ""), sha,
              Jsonb({"ids": sorted(it["id"] for it in items)}), config_name, Jsonb(config), commit, dirty,
-             getattr(llm, "model", None), len(items)))
+             getattr(llm, "model", None), getattr(llm, "temperature", None), len(items)))
     results: list[GoldenResult] = []
     gold_executors: dict[str, Executor] = {}
     try:

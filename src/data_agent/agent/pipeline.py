@@ -86,7 +86,8 @@ class Pipeline:
         llm_model = getattr(self.llm, "model", None)
         return {"stage": 1, "prompt_version": generator.PROMPT_VERSION,
                 "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
-                "thinking": getattr(self.llm, "thinking", None), "retrieval": False, "fewshot": False,
+                "thinking": getattr(self.llm, "thinking", None),
+                "temperature": getattr(self.llm, "temperature", None), "retrieval": False, "fewshot": False,
                 "repair_on_error": False, "repair_on_empty": False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": self.settings.statement_timeout_ms}
@@ -127,7 +128,7 @@ class Pipeline:
         """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
         resolve_role(role)
         run = RunTrace(source=self.source, role=role, question=None,
-                       config={**self.config_snapshot(), "llm_provider": None, "llm_model": None, "thinking": None,
+                       config={**self.config_snapshot(), "llm_provider": None, "llm_model": None, "thinking": None, "temperature": None,
                                "use_guard": use_guard},
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, generated_sql=sql)

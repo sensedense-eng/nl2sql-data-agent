@@ -53,7 +53,7 @@ def test_deepseek_default_disables_thinking():
     assert seen["body"]["model"] == "model-from-env"
     assert seen["body"]["thinking"] == {"type": "disabled"}
     assert "reasoning_effort" not in seen["body"]
-    assert seen["body"]["temperature"] == 0.0
+    assert seen["body"]["temperature"] == 0.0       # DeepSeek: temperature 0 is sent
     assert seen["url"] == "https://api.example.test/v1/chat/completions"
     assert r.text.startswith("```sql") and r.request_model == "model-from-env"
     assert r.response_model == "served-model-v9"          # recorded as reported by the API
@@ -72,6 +72,7 @@ def test_gemini_default_is_lowest_effort_and_no_thinking_config():
     assert seen["body"]["reasoning_effort"] == "low"
     assert "thinking" not in seen["body"] and "extra_body" not in seen["body"]
     assert "google" not in seen["body"]           # reasoning_effort and thinking_config cannot be combined
+    assert "temperature" not in seen["body"] and "top_p" not in seen["body"]   # Gemini docs: remove them (L33)
     assert (r.provider, r.thinking, r.reasoning_tokens) == ("gemini", "low", 42)
 
 

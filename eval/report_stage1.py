@@ -64,9 +64,11 @@ def golden_section(row) -> list[str]:
         return ["### Olist 金标题（真实 LLM）", "", "尚未运行：等待金标题签字和 LLM Key。", ""]
     run_id, created, commit, n_total, n_correct, m, model, usage, config = row
     provider, thinking = config.get("llm_provider"), config.get("thinking")
+    temp = config.get("temperature")
+    temp_text = "未发送（由服务器决定，L33）" if temp is None else str(temp)
     out = ["### Olist 金标题（真实 LLM）", "",
            f"eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，commit `{commit[:7]}`；"
-           f"提供方 `{provider}`，模型 `{model}`，思考档位 `{thinking}`。", "",
+           f"提供方 `{provider}`，模型 `{model}`，思考档位 `{thinking}`，temperature {temp_text}。", "",
            "| 口径 | 含义 | 答对 | 比例 | 陷阱题 |", "|---|---|---:|---:|---:|"]
     for lv, meaning in EX_LEVELS:
         out.append(f"| {lv} | {meaning} | {m[f'{lv}_correct']}/{m['n']} | {m[lv]:.2%} | "
