@@ -1,10 +1,14 @@
 """Olist golden questions through the pipeline; results to meta.eval_run(kind='olist_golden') / eval_item.
 
-Comparison (EX): the predicted rows and the gold rows are equal as multisets of tuples. Column names are
-ignored; column order and every value count. Values are normalised only for representation:
-numbers (int / Decimal / float) are compared as floats rounded to 6 decimals, dates and timestamps as ISO
-text. A question's own rounding rule (e.g. 2 decimals) is therefore enforced. EX-ordered additionally
-requires the same row order. No pass threshold: the numbers are recorded, not judged.
+Comparison, three levels, all recorded (decision log L30):
+    ex_set       the predicted and gold rows are equal as SETS of tuples: duplicates and order ignored.
+                 This is BIRD's official EX (set(pred) == set(gold)) and the headline number.
+    ex_multiset  equal as MULTISETS: each row must also occur the same number of times.
+    ex_ordered   equal as lists: same rows, same counts, same order.
+ex_ordered implies ex_multiset implies ex_set. Column names are ignored; column order and every value count.
+Values are normalised only for representation: numbers (int / Decimal / float) are compared as floats
+rounded to 6 decimals, dates and timestamps as ISO text, booleans tagged so they never equal 1/0.
+A question's own rounding rule (e.g. 2 decimals) is therefore enforced. No pass threshold.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 import yaml
 from psycopg.types.json import Jsonb
@@ -64,18 +68,25 @@ def normalize(rows: Sequence[Sequence[Any]]) -> list[tuple[Any, ...]]:
     return [tuple(_norm(v) for v in row) for row in rows]
 
 
-def compare(gold: Sequence[Sequence[Any]], pred: Sequence[Sequence[Any]]) -> tuple[bool, bool]:
-    """(EX, EX-ordered)"""
+class Match(NamedTuple):
+    ex_set: bool
+    ex_multiset: bool
+    ex_ordered: bool
+
+
+NO_MATCH = Match(False, False, False)
+
+
+def compare(gold: Sequence[Sequence[Any]], pred: Sequence[Sequence[Any]]) -> Match:
     g, p = normalize(gold), normalize(pred)
-    return Counter(g) == Counter(p), g == p
+    return Match(set(g) == set(p), Counter(g) == Counter(p), g == p)
 
 
 @dataclass
 class GoldenResult:
     item: dict[str, Any]
     result: RunResult
-    ex: bool
-    ex_ordered: bool
+    match: Match
     gold_rows: int
     latency_ms: int
 
@@ -89,14 +100,22 @@ class GoldenRun:
 
 def summarize(results: list[GoldenResult]) -> dict[str, Any]:
     n = len(results)
-    ex = sum(r.ex for r in results)
+    traps = [r for r in results if r.item.get("trap")]
+
+    def count(rs: list[GoldenResult], level: str) -> int:
+        return sum(getattr(r.match, level) for r in rs)
+
     return {
-        "n": n, "ex_correct": ex, "ex": round(ex / n, 4) if n else None,
-        "ex_ordered_correct": sum(r.ex_ordered for r in results),
+        "n": n,
+        "definitions": {"ex_set": "rows equal as sets (BIRD official EX; headline)",
+                        "ex_multiset": "rows equal as multisets (duplicate counts must match)",
+                        "ex_ordered": "rows equal as ordered lists"},
+        **{f"{lv}_correct": count(results, lv) for lv in Match._fields},
+        **{lv: round(count(results, lv) / n, 4) if n else None for lv in Match._fields},
         "status": dict(Counter(r.result.status for r in results)),
-        "wrong": [r.item["id"] for r in results if not r.ex],
-        "traps": {"n": sum(bool(r.item.get("trap")) for r in results),
-                  "ex_correct": sum(r.ex for r in results if r.item.get("trap"))},
+        "wrong": [r.item["id"] for r in results if not r.match.ex_set],
+        "set_not_multiset": [r.item["id"] for r in results if r.match.ex_set and not r.match.ex_multiset],
+        "traps": {"n": len(traps), **{f"{lv}_correct": count(traps, lv) for lv in Match._fields}},
     }
 
 
@@ -133,8 +152,8 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
             r = pipeline.ask(it["question"], role, eval_run_id=eval_run_id)
             ms = int((time.perf_counter() - t0) * 1000)
             pred_rows = r.execution.rows if (r.execution and r.execution.ok) else None
-            ok, ordered = compare(gold.rows, pred_rows) if pred_rows is not None else (False, False)
-            results.append(GoldenResult(it, r, ok, ordered, gold.row_count, ms))
+            match = compare(gold.rows, pred_rows) if pred_rows is not None else NO_MATCH
+            results.append(GoldenResult(it, r, match, gold.row_count, ms))
     finally:
         pipeline.close()
         for e in gold_executors.values():
@@ -149,13 +168,13 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
                    tokens, run_id)
                VALUES (%s, %s, 'olist', %s, %s, %s, %s, 'ok', %s, %s, %s, %s, %s, 1, %s, %s, %s)""",
             [(eval_run_id, g.item["id"], "trap" if g.item.get("trap") else "standard", g.item["question"],
-              g.item["gold_sql"], g.result.executed_sql or g.result.generated_sql, g.result.status, g.ex,
+              g.item["gold_sql"], g.result.executed_sql or g.result.generated_sql, g.result.status, g.match.ex_set,
               g.result.limit_reached, "ast" if g.result.status == "rejected" else None, g.result.error_code,
               g.latency_ms, (g.result.prompt_tokens or 0) + (g.result.completion_tokens or 0),
               None if g.result.trace_error else g.result.run_id)
              for g in results])
         cur.execute("UPDATE meta.eval_run SET n_correct = %s, metric = %s, usage = %s WHERE eval_run_id = %s",
-                    (metric["ex_correct"], Jsonb(metric), Jsonb(usage), eval_run_id))
+                    (metric["ex_set_correct"], Jsonb(metric), Jsonb(usage), eval_run_id))
     return GoldenRun(eval_run_id, results, metric)
 
 
@@ -164,13 +183,14 @@ def render(run: GoldenRun) -> None:
     from rich.table import Table
 
     out = Console(width=150)
-    t = Table("id", "role", "status", "EX", "ordered", "gold rows", "pred rows", "ms",
+    t = Table("id", "role", "status", "ex_set", "ex_multiset", "ex_ordered", "gold rows", "pred rows", "ms",
               title=f"Olist golden questions, eval_run {run.eval_run_id}")
     for g in run.results:
         ex = g.result.execution
-        t.add_row(g.item["id"], g.result.role, g.result.status, "Y" if g.ex else "-", "Y" if g.ex_ordered else "-",
+        t.add_row(g.item["id"], g.result.role, g.result.status, *("Y" if v else "-" for v in g.match),
                   str(g.gold_rows), str(ex.row_count) if ex else "-", str(g.latency_ms))
     out.print(t)
     m = run.metric
-    out.print(f"EX {m['ex_correct']}/{m['n']}  (ordered {m['ex_ordered_correct']}/{m['n']}); "
-              f"traps {m['traps']['ex_correct']}/{m['traps']['n']}; status {m['status']}", highlight=False)
+    out.print(f"ex_set {m['ex_set_correct']}/{m['n']} (BIRD EX, headline); ex_multiset {m['ex_multiset_correct']}/{m['n']}; "
+              f"ex_ordered {m['ex_ordered_correct']}/{m['n']}; traps ex_set {m['traps']['ex_set_correct']}/"
+              f"{m['traps']['n']}; status {m['status']}", highlight=False)

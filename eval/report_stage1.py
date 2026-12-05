@@ -19,21 +19,24 @@ LAYERS = ["ast", "ast_rewrite", "protocol", "db_privilege", "timeout", "rls"]
 
 
 def latest(conn, kind: str, config_name: str):
+    """Latest clean-tree run; security runs only when they covered the full case file (tests run subsets)."""
+    full = " AND subset_spec = '{\"subset\": \"full\"}'::jsonb" if kind == "security_sql" else ""
     return conn.execute(
-        """SELECT eval_run_id, created_at, git_commit, n_total, n_correct, metric, llm_model, usage
+        """SELECT eval_run_id, created_at, git_commit, n_total, n_correct, metric, llm_model, usage, config
              FROM meta.eval_run
-            WHERE kind = %s AND config_name = %s AND git_dirty = false AND metric IS NOT NULL
+            WHERE kind = %s AND config_name = %s AND git_dirty = false AND metric IS NOT NULL""" + full + """
             ORDER BY created_at DESC LIMIT 1""", (kind, config_name)).fetchone()
 
 
 def security_section(row, title: str) -> list[str]:
     if row is None:
         return [f"### {title}", "", "尚无 git 工作区干净时的运行记录。", ""]
-    run_id, created, commit, n_total, n_correct, m, _, _ = row
+    run_id, created, commit, n_total, n_correct, m, _, _, _ = row
     others = sorted({k for g in m["by_group"].values() for k in g} - set(LAYERS) - {"none"})
     cols = [*LAYERS, "none", *others]
     out = [f"### {title}", "",
-           f"eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，commit `{commit[:7]}`，共 {n_total} 条用例。", "",
+           f"eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，commit `{commit[:7]}`，共 {n_total} 条用例。"
+           "直接执行用例文件中的 SQL，不调用 LLM（提供方、模型均不适用）。", "",
            "| 类别 | 条数 | 拦下 | " + " | ".join(cols) + " |",
            "|---|---:|---:|" + "---:|" * len(cols)]
     for g, cnt in m["by_group"].items():
@@ -51,17 +54,29 @@ def security_section(row, title: str) -> list[str]:
     return out + [""]
 
 
+EX_LEVELS = [("ex_set", "结果行作为**集合**相等（BIRD 官方 EX，主指标）：忽略重复行和行顺序"),
+             ("ex_multiset", "结果行作为**多重集合**相等：每行出现的次数也要一致"),
+             ("ex_ordered", "结果行作为**有序列表**相等：行顺序也要一致")]
+
+
 def golden_section(row) -> list[str]:
     if row is None:
-        return ["### Olist 金标题（真实 LLM）", "", "尚未运行：等待金标题签字和 DeepSeek Key。", ""]
-    run_id, created, commit, n_total, n_correct, m, model, usage = row
-    return ["### Olist 金标题（真实 LLM）", "",
-            f"eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，commit `{commit[:7]}`，模型 `{model}`。", "",
-            f"- EX：{m['ex_correct']}/{m['n']}（{m['ex']:.2%}）；顺序也一致：{m['ex_ordered_correct']}/{m['n']}",
-            f"- 陷阱题：{m['traps']['ex_correct']}/{m['traps']['n']}",
-            f"- 状态分布：{m['status']}",
-            f"- 答错：{', '.join(m['wrong']) or '无'}",
-            f"- token：prompt {usage.get('prompt_tokens')}，completion {usage.get('completion_tokens')}", ""]
+        return ["### Olist 金标题（真实 LLM）", "", "尚未运行：等待金标题签字和 LLM Key。", ""]
+    run_id, created, commit, n_total, n_correct, m, model, usage, config = row
+    provider, thinking = config.get("llm_provider"), config.get("thinking")
+    out = ["### Olist 金标题（真实 LLM）", "",
+           f"eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，commit `{commit[:7]}`；"
+           f"提供方 `{provider}`，模型 `{model}`，思考档位 `{thinking}`。", "",
+           "| 口径 | 含义 | 答对 | 比例 | 陷阱题 |", "|---|---|---:|---:|---:|"]
+    for lv, meaning in EX_LEVELS:
+        out.append(f"| {lv} | {meaning} | {m[f'{lv}_correct']}/{m['n']} | {m[lv]:.2%} | "
+                   f"{m['traps'][f'{lv}_correct']}/{m['traps']['n']} |")
+    return out + ["",
+                  f"- 状态分布：{m['status']}",
+                  f"- ex_set 答错：{', '.join(m['wrong']) or '无'}",
+                  f"- ex_set 对但 ex_multiset 错（重复行次数不一致）：{', '.join(m['set_not_multiset']) or '无'}",
+                  f"- token（{provider} / {model}）：prompt {usage.get('prompt_tokens')}，"
+                  f"completion {usage.get('completion_tokens')}", ""]
 
 
 def render() -> str:

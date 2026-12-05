@@ -19,7 +19,8 @@ def test_replaying_gold_scores_full_ex_and_writes_eval_rows():
     items, _ = load_items(include_unsigned=True)
     llm = FakeLLM(replies=[fence(it["gold_sql"]) for it in items])
     run = run_golden(load_settings(), llm, include_unsigned=True, config_name="test_replay_gold")
-    assert run.metric["ex_correct"] == run.metric["n"] == len(items)
+    for level in ("ex_set", "ex_multiset", "ex_ordered"):
+        assert run.metric[f"{level}_correct"] == run.metric["n"] == len(items), level
     with connect("meta_rw", dbname="agent_meta") as conn:
         kind, n_total, n_correct = conn.execute(
             "SELECT kind, n_total, n_correct FROM meta.eval_run WHERE eval_run_id = %s", (run.eval_run_id,)).fetchone()
@@ -34,7 +35,7 @@ def test_trap_naive_sql_is_scored_wrong():
     llm = FakeLLM(replies=[fence(it["naive_sql"]) for it in traps])
     run = run_golden(load_settings(), llm, include_unsigned=True, only={it["id"] for it in traps},
                      config_name="test_replay_naive")
-    assert run.metric["ex_correct"] == 0 and set(run.metric["wrong"]) == {it["id"] for it in traps}
+    assert run.metric["ex_set_correct"] == run.metric["ex_multiset_correct"] == 0 and set(run.metric["wrong"]) == {it["id"] for it in traps}
 
 
 def test_signed_only_by_default():
