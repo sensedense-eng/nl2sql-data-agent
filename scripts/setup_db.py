@@ -199,14 +199,14 @@ def main() -> int:
         log("PGPASSWORD is not set; run scripts/setup_db.ps1, which prompts for it.")
         return 2
 
-    data_dir = Path(args.data_dir)
+    csv_dir = Path(args.data_dir)
     for table, (fname, cols) in OLIST_TABLES.items():
-        p = data_dir / fname
+        p = csv_dir / fname
         if not p.exists():
             log(f"missing {p}")
             return 2
         check_header(p, cols)
-    log(f"all 9 CSV headers OK in {data_dir}")
+    log(f"all 9 CSV headers OK in {csv_dir}")
 
     conninfo = dict(host=args.host, port=args.port, user=args.superuser)
     t0 = time.time()
@@ -248,7 +248,7 @@ def main() -> int:
         for table in LOAD_ORDER:
             fname, cols = OLIST_TABLES[table]
             t = time.time()
-            n = copy_csv(cur, table, data_dir / fname, cols)
+            n = copy_csv(cur, table, csv_dir / fname, cols)
             log(f"COPY olist.{table}: {n} rows ({time.time() - t:.1f}s)")
         run_sql_file(cur, "11_olist_post_load.sql")
         run_sql_file(cur, "20_olist_rls.sql")
