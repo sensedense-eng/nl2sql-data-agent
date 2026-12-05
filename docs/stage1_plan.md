@@ -131,3 +131,5 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L3 | 2026-12-06 | T3 | 已核实官方文档（guides/thinking_mode、api/create-chat-completion）：`thinking.type` 只有 `enabled` / `disabled` 两个值，并且优先于 `reasoning_effort`；思考模式下 temperature 不起作用。客户端每次请求都显式传入 `thinking`，不依赖服务端默认值（默认是开启） | 避免默认值改变时行为悄悄变化 |
 | L4 | 2026-12-06 | T3 | SDK 在连接错误、5xx、429 时重试 1 次，401/400 不重试；错误信息中的 Key 会被替换掉 | 计划要求"网络错误重试 1 次" |
 | L5 | 2026-12-06 | T3 | 单元测试用 openai 自带的 httpx2 MockTransport 模拟 HTTP，没有新增依赖 | 不引入计划外依赖 |
+| L6 | 2026-12-06 | T4 | 语义层只写事实性描述（字段含义、取值范围、时间范围，以及'customer_id 每单一条，customer_unique_id 才对应同一个真实客户'这类事实），不写指标口径和关联方法。由单元测试检查语义层中不出现 count(distinct、left join、去重、聚合、口径 等字样 | 落实 Q1 |
+| L7 | 2026-12-06 | T4 | 语义层 YAML 必须与数据库表结构逐列一致，否则 build_catalog 直接报错；guard 的表白名单也从 catalog 取 | 保证提示词里提到的表就是 guard 允许的表 |

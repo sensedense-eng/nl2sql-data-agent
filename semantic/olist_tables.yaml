@@ -1,0 +1,91 @@
+# Olist semantic layer, stage 1: factual table/column descriptions only.
+# Decision Q1: NO business rules here (metric definitions, join recipes, traps). Those go to
+# glossary.yaml in stage 3 so their effect can be measured. Enumerations below were read from
+# the loaded data on 2026-12-06 (agent_hq).
+# Every table/column must exist in the database and vice versa (tests/integration/test_catalog.py).
+schema: olist
+tables:
+  customers:
+    description: 客户表。每个订单对应一条 customer_id 记录。
+    columns:
+      customer_id: 订单维度的客户 ID，与 orders.customer_id 一一对应
+      customer_unique_id: 真实客户 ID，同一个人多次下单时相同
+      customer_zip_code_prefix: 客户邮编前缀（文本，上游已去掉前导 0）
+      customer_city: 客户所在城市
+      customer_state: 客户所在州（两位字母代码，如 SP、RJ、MG，共 27 个）
+  geolocation:
+    description: 巴西邮编前缀与经纬度对照表。
+    columns:
+      geolocation_id: 代理主键（导入时生成）
+      geolocation_zip_code_prefix: 邮编前缀
+      geolocation_lat: 纬度
+      geolocation_lng: 经度
+      geolocation_city: 城市
+      geolocation_state: 州（两位字母代码）
+  orders:
+    description: 订单表，时间范围 2016-09 至 2018-10。
+    columns:
+      order_id: 订单 ID
+      customer_id: 客户 ID，关联 customers.customer_id
+      order_status: 订单状态，取值 approved, canceled, created, delivered, invoiced, processing, shipped, unavailable
+      order_purchase_timestamp: 下单时间
+      order_approved_at: 付款审核通过时间
+      order_delivered_carrier_date: 交给物流的时间
+      order_delivered_customer_date: 客户实际收货时间
+      order_estimated_delivery_date: 预计送达日期
+      customer_state: 客户所在州（冗余自 customers，用于行级权限）
+  order_items:
+    description: 订单明细表，一个订单可有多件商品。
+    columns:
+      order_id: 订单 ID，关联 orders.order_id
+      order_item_id: 订单内的商品序号，从 1 开始
+      product_id: 商品 ID，关联 products.product_id
+      seller_id: 卖家 ID，关联 sellers.seller_id
+      shipping_limit_date: 卖家发货截止时间
+      price: 商品价格（巴西雷亚尔）
+      freight_value: 该件商品分摊的运费（巴西雷亚尔）
+      customer_state: 客户所在州（冗余，用于行级权限）
+  order_payments:
+    description: 订单支付表，一个订单可有多笔支付。
+    columns:
+      order_id: 订单 ID，关联 orders.order_id
+      payment_sequential: 订单内的支付序号
+      payment_type: 支付方式，取值 boleto, credit_card, debit_card, not_defined, voucher
+      payment_installments: 分期数
+      payment_value: 支付金额（巴西雷亚尔）
+      customer_state: 客户所在州（冗余，用于行级权限）
+  order_reviews:
+    description: 订单评价表。
+    columns:
+      review_id: 评价 ID
+      order_id: 订单 ID，关联 orders.order_id
+      review_score: 评分，1 到 5
+      review_comment_title: 评价标题（葡萄牙语，可为空）
+      review_comment_message: 评价内容（葡萄牙语，可为空）
+      review_creation_date: 评价邀请发出时间
+      review_answer_timestamp: 客户提交评价的时间
+      customer_state: 客户所在州（冗余，用于行级权限）
+  products:
+    description: 商品表。
+    columns:
+      product_id: 商品 ID
+      product_category_name: 商品类目名（葡萄牙语，可为空）
+      product_name_lenght: 商品名称字符数（列名拼写沿用上游）
+      product_description_lenght: 商品描述字符数（列名拼写沿用上游）
+      product_photos_qty: 商品图片数
+      product_weight_g: 重量（克）
+      product_length_cm: 长（厘米）
+      product_height_cm: 高（厘米）
+      product_width_cm: 宽（厘米）
+  sellers:
+    description: 卖家表。
+    columns:
+      seller_id: 卖家 ID
+      seller_zip_code_prefix: 卖家邮编前缀
+      seller_city: 卖家所在城市
+      seller_state: 卖家所在州
+  product_category_name_translation:
+    description: 商品类目葡萄牙语名到英文名的对照表。
+    columns:
+      product_category_name: 葡萄牙语类目名
+      product_category_name_english: 英文类目名
