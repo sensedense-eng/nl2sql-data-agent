@@ -118,11 +118,12 @@ class Pipeline:
         res.generated_sql = ext.sql
         return self._guard_and_execute(run, res, ext.sql, use_guard=True)
 
-    def run_sql(self, sql: str, role: str, *, use_guard: bool = True) -> RunResult:
+    def run_sql(self, sql: str, role: str, *, use_guard: bool = True, eval_run_id: uuid.UUID | None = None) -> RunResult:
         """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
         resolve_role(role)
         run = RunTrace(source=self.source, role=role, question=None,
-                       config={**self.config_snapshot(), "llm_model": None, "use_guard": use_guard})
+                       config={**self.config_snapshot(), "llm_model": None, "use_guard": use_guard},
+                       eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, generated_sql=sql)
         run.attempts = 1
         return self._guard_and_execute(run, res, sql, use_guard=use_guard)
