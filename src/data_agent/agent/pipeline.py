@@ -90,11 +90,12 @@ class Pipeline:
                 "statement_timeout_ms": self.settings.statement_timeout_ms}
 
     # ------------------------------------------------------------------ public API
-    def ask(self, question: str, role: str) -> RunResult:
+    def ask(self, question: str, role: str, *, eval_run_id: uuid.UUID | None = None) -> RunResult:
         resolve_role(role)
         if self.llm is None:
             raise RuntimeError("Pipeline.ask needs an LLM client")
-        run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot())
+        run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot(),
+                       eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
         t0 = time.perf_counter()
         try:
@@ -108,7 +109,8 @@ class Pipeline:
         run.step("generate", input={"question": question, "prompt_version": generator.PROMPT_VERSION},
                  output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
                          "request_model": resp.request_model, "response_model": resp.response_model,
-                         "thinking": resp.thinking, "finish_reason": resp.finish_reason},
+                         "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars,
+                         "finish_reason": resp.finish_reason},
                  duration_ms=resp.latency_ms,
                  tokens=(resp.prompt_tokens or 0) + (resp.completion_tokens or 0))
         run.attempts = 1

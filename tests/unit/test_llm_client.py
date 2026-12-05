@@ -46,6 +46,16 @@ def test_request_uses_env_model_and_disables_thinking():
     assert r.text.startswith("```sql") and r.request_model == "model-from-env"
     assert r.response_model == "served-model-v9"          # recorded as reported by the API
     assert (r.prompt_tokens, r.completion_tokens) == (11, 7) and r.thinking is False
+    assert r.reasoning_chars == 0
+
+
+def test_reasoning_content_length_recorded():
+    def handler(request):
+        body = ok_body()
+        body["choices"][0]["message"]["reasoning_content"] = "step by step"
+        return httpx2.Response(200, json=body)
+
+    assert client_with(handler, thinking=True).complete([{"role": "user", "content": "hi"}]).reasoning_chars == 12
 
 
 def test_thinking_on_is_explicit():

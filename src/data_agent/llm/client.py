@@ -32,6 +32,8 @@ class LLMResponse:
     completion_tokens: int | None = None
     latency_ms: int = 0
     finish_reason: str | None = None
+    # length of message.reasoning_content in the response (0 when thinking is really off)
+    reasoning_chars: int = 0
 
 
 class LLMClient(Protocol):
@@ -85,6 +87,7 @@ class DeepSeekClient:
             completion_tokens=getattr(usage, "completion_tokens", None),
             latency_ms=latency,
             finish_reason=getattr(choice, "finish_reason", None) if choice else None,
+            reasoning_chars=len(getattr(choice.message, "reasoning_content", None) or "") if choice else 0,
         )
 
 
