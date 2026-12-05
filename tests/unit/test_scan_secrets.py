@@ -45,3 +45,33 @@ def test_ignores_safe_lines(line):
 ])
 def test_forbidden_paths(path, forbidden):
     assert any(rx.search(path) for rx, _ in FORBIDDEN_PATHS) is forbidden
+
+
+def _repo(tmp_path, monkeypatch, files):
+    import subprocess
+    for name, text in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    run = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    run("add", "-f", ".")
+    run("-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-q", "-m", "t")
+    monkeypatch.chdir(tmp_path)
+
+
+def test_tree_mode_scans_every_committed_file(tmp_path, monkeypatch, capsys):
+    from scan_secrets import main
+    _repo(tmp_path, monkeypatch, {"ok.txt": "hello\n", ".env": "X=1\n",
+                                  "cfg.py": "TOKEN = '" + "abcdefghijklmnop1234'\n"})
+    assert main(["--tree", "HEAD"]) == 1
+    out = capsys.readouterr().out
+    assert "scanned 3 files in tree" in out and ".env: forbidden path" in out and "cfg.py:1" in out
+    assert "abcdefghijklmnop1234" not in out  # masked
+
+
+def test_tree_mode_clean_and_bad_rev(tmp_path, monkeypatch, capsys):
+    from scan_secrets import main
+    _repo(tmp_path, monkeypatch, {"ok.txt": "hello\n"})
+    assert main(["--tree", "HEAD"]) == 0
+    assert main(["--tree", "no-such-rev"]) == 2

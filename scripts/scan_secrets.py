@@ -1,12 +1,15 @@
-"""Scan the git staging area for secrets and files that must never be committed.
+"""Scan git content for secrets and files that must never be committed.
 
-Reads blob contents from the index (what would actually be committed), not the working
-tree. Matched values are masked in the output. Exit code 1 if anything is found.
+Default: the staging area (blob contents from the index, i.e. what would be committed).
+--tree REV: every file of a commit's tree (used by CI on HEAD, and before a push).
+Never reads the working tree. Matched values are masked. Exit code 1 if anything is found.
 
     .venv\\Scripts\\python.exe scripts\\scan_secrets.py
+    .venv\\Scripts\\python.exe scripts\\scan_secrets.py --tree HEAD
 """
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -40,15 +43,14 @@ def mask(s: str) -> str:
     return s[:6] + "***" if len(s) > 6 else "***"
 
 
-def main() -> int:
-    paths = [p for p in git("diff", "--cached", "--name-only", "-z").decode().split("\0") if p]
+def scan(paths: list[str], read) -> list[str]:
     findings: list[str] = []
     for path in paths:
         for rx, label in FORBIDDEN_PATHS:
             if rx.search(path):
                 findings.append(f"{path}: forbidden path ({label})")
         try:
-            blob = git("show", f":{path}")
+            blob = read(path)
         except subprocess.CalledProcessError:
             continue  # deleted in index
         if len(blob) > MAX_BYTES:
@@ -58,8 +60,27 @@ def main() -> int:
             for label, rx in PATTERNS.items():
                 for m in rx.finditer(line):
                     findings.append(f"{path}:{lineno}: {label}: {mask(m.group(0))}")
+    return findings
 
-    print(f"scanned {len(paths)} staged files, {len(PATTERNS)} secret patterns, "
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tree", metavar="REV", help="scan every file in this commit instead of the index")
+    args = ap.parse_args(argv)
+    if args.tree:
+        try:
+            rev = git("rev-parse", "--verify", f"{args.tree}^{{commit}}").decode().strip()
+        except subprocess.CalledProcessError:
+            print(f"not a commit: {args.tree}")
+            return 2
+        paths = [p for p in git("ls-tree", "-r", "-z", "--name-only", rev).decode().split("\0") if p]
+        findings = scan(paths, lambda p: git("show", f"{rev}:{p}"))
+        what = f"files in tree {rev[:12]}"
+    else:
+        paths = [p for p in git("diff", "--cached", "--name-only", "-z").decode().split("\0") if p]
+        findings = scan(paths, lambda p: git("show", f":{p}"))
+        what = "staged files"
+    print(f"scanned {len(paths)} {what}, {len(PATTERNS)} secret patterns, "
           f"{len(FORBIDDEN_PATHS)} forbidden-path rules")
     for f in findings:
         print("  FOUND", f)
