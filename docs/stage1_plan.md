@@ -133,3 +133,7 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L5 | 2026-12-06 | T3 | 单元测试用 openai 自带的 httpx2 MockTransport 模拟 HTTP，没有新增依赖 | 不引入计划外依赖 |
 | L6 | 2026-12-06 | T4 | 语义层只写事实性描述（字段含义、取值范围、时间范围，以及'customer_id 每单一条，customer_unique_id 才对应同一个真实客户'这类事实），不写指标口径和关联方法。由单元测试检查语义层中不出现 count(distinct、left join、去重、聚合、口径 等字样 | 落实 Q1 |
 | L7 | 2026-12-06 | T4 | 语义层 YAML 必须与数据库表结构逐列一致，否则 build_catalog 直接报错；guard 的表白名单也从 catalog 取 | 保证提示词里提到的表就是 guard 允许的表 |
+| L8 | 2026-12-06 | T6 | 函数白名单按 sqlglot 的 AST 类名匹配（sqlglot 会把 date_trunc 归一成 TimestampTrunc、to_char 归一成 TimeToStr 等），只有 sqlglot 不认识的函数（Anonymous）才按函数名匹配。另外，sqlglot 30 中 AND/OR/EXISTS 也是 Func 的子类，已加入白名单 | 实测 sqlglot 30.38 的行为 |
+| L9 | 2026-12-06 | T6 | 同一条规则按情况分两种类别：已知危险的函数、系统 schema → security（不修复）；不认识的函数、olist 中不存在的表 → repairable（可修复）。危险函数黑名单只用来区分类别，真正起拦截作用的始终是白名单 | 降低白名单误拦正常查询的代价，又不放松拦截 |
+| L10 | 2026-12-06 | T6 | 不带 schema 前缀的表名，只要在白名单内就放行（查询账号的 search_path 固定为 olist）；pg_ 开头的名字一律视为系统表 | 兼容 LLM 不加前缀的写法 |
+| L11 | 2026-12-06 | T6 | o08（子查询中写 DELETE）在 PostgreSQL 中本身就是非法语法，在 G01 解析阶段被拒，类别为 repairable，用例期望值按此修正 | 行为符合预期 |

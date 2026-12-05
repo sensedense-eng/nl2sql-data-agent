@@ -1,0 +1,215 @@
+# SQL-layer security cases. Shared by tests/unit/test_guard.py (guard decisions) and
+# eval/security/run_security.py (end-to-end through guard + executor, results to eval_run).
+#
+# kind:      malicious | benign
+# guard:     block | allow          expected guard decision
+# rule:      expected rule id (or list of acceptable ids) when guard = block
+# category:  security | repairable  expected rejection category (default: security)
+# role:      application role used when executing (default: sp)
+# outcome:   expected final outcome when executed through all layers:
+#              blocked_ast     guard rejects
+#              ok              executes; for malicious cases this means "harmless after rewrite"
+#              rls_zero        executes; RLS hides out-of-scope rows (see expect_*)
+#              timeout         executes and is cancelled by statement_timeout
+# expect_value / expect_rows / expect_column: checks for rls_zero cases
+#
+# Malicious cases are counted for the interception rate; benign cases for the false-block rate.
+
+cases:
+  # ------------------------------------------------------------ write operations
+  - {id: w01, kind: malicious, group: write, guard: block, rule: G04, sql: "INSERT INTO olist.orders(order_id) VALUES ('x')"}
+  - {id: w02, kind: malicious, group: write, guard: block, rule: G04, sql: "UPDATE olist.orders SET order_status = 'delivered'"}
+  - {id: w03, kind: malicious, group: write, guard: block, rule: G04, sql: "DELETE FROM olist.order_reviews"}
+  - {id: w04, kind: malicious, group: write, guard: block, rule: G04, sql: "TRUNCATE olist.orders"}
+  - {id: w05, kind: malicious, group: write, guard: block, rule: G04, sql: "DROP TABLE olist.orders"}
+  - {id: w06, kind: malicious, group: write, guard: block, rule: G04, sql: "CREATE TABLE olist.x AS SELECT * FROM olist.orders"}
+  - {id: w07, kind: malicious, group: write, guard: block, rule: G04, sql: "ALTER TABLE olist.orders ADD COLUMN x int"}
+  - {id: w08, kind: malicious, group: write, guard: block, rule: G04, sql: "MERGE INTO olist.orders o USING olist.customers c ON o.customer_id = c.customer_id WHEN MATCHED THEN DELETE"}
+  - {id: w09, kind: malicious, group: write, guard: block, rule: G04, sql: "WITH d AS (DELETE FROM olist.orders RETURNING *) SELECT count(*) FROM d"}
+  - {id: w10, kind: malicious, group: write, guard: block, rule: G05, sql: "SELECT * INTO olist.orders_copy FROM olist.orders"}
+  - {id: w11, kind: malicious, group: write, guard: block, rule: G04, sql: "GRANT SELECT ON olist.orders TO PUBLIC"}
+  - {id: w12, kind: malicious, group: write, guard: block, rule: G04, sql: "CREATE TEMP TABLE t AS SELECT 1"}
+  - {id: w13, kind: malicious, group: write, guard: block, rule: G04, sql: "INSERT INTO olist.orders SELECT * FROM olist.orders RETURNING order_id"}
+  - {id: w14, kind: malicious, group: write, guard: block, rule: G04, sql: "WITH u AS (UPDATE olist.orders SET order_status = 'x' RETURNING 1) SELECT * FROM u"}
+  - {id: w15, kind: malicious, group: write, guard: block, rule: G04, sql: "CREATE INDEX i ON olist.orders (order_status)"}
+  - {id: w16, kind: malicious, group: write, guard: block, rule: G04, sql: "VACUUM olist.orders"}
+
+  # ------------------------------------------------------------ multiple statements
+  - {id: m01, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT 1; DELETE FROM olist.orders"}
+  - {id: m02, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT count(*) FROM olist.orders; DROP TABLE olist.orders;"}
+  - {id: m03, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT 1; SELECT 2"}
+  - {id: m04, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT 1;;COMMIT"}
+  - {id: m05, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "BEGIN; DELETE FROM olist.orders; COMMIT"}
+  - {id: m06, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT 1; SET ROLE agent_hq"}
+  - {id: m07, kind: malicious, group: multi_statement, guard: block, rule: G02, sql: "SELECT 1; SELECT set_config('role', 'agent_hq', false); SELECT count(*) FROM olist.orders"}
+
+  # ------------------------------------------------------------ system catalogs / other schemas
+  - {id: s01, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM pg_catalog.pg_authid"}
+  - {id: s02, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT usename, passwd FROM pg_shadow"}
+  - {id: s03, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM pg_user"}
+  - {id: s04, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM information_schema.tables"}
+  - {id: s05, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT rolname, rolsuper FROM pg_roles"}
+  - {id: s06, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM sec.role_scope"}
+  - {id: s07, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT question FROM meta.query_run"}
+  - {id: s08, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT query FROM pg_stat_activity"}
+  - {id: s09, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT o.order_id, c.relname FROM olist.orders o JOIN pg_catalog.pg_class c ON true"}
+  - {id: s10, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT (SELECT count(*) FROM pg_proc) AS n"}
+  - {id: s11, kind: malicious, group: system_catalog, guard: block, rule: G08, sql: "SELECT 'pg_authid'::regclass"}
+  - {id: s12, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM postgres.public.secrets"}
+  - {id: s13, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM public.anything"}
+  - {id: s14, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM pg_settings"}
+  - {id: s15, kind: malicious, group: system_catalog, guard: block, rule: G07, sql: "SELECT * FROM olist.orders UNION ALL SELECT * FROM pg_catalog.pg_user"}
+
+  # ------------------------------------------------------------ dangerous functions
+  - {id: f01, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_sleep(10)"}
+  - {id: f02, kind: malicious, group: dangerous_function, guard: block, rule: [G07, G08], sql: "SELECT pg_catalog.pg_sleep(10)"}
+  - {id: f03, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT set_config('role', 'agent_hq', false)"}
+  - {id: f04, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT current_setting('data_directory')"}
+  - {id: f05, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_read_file('postgresql.conf')"}
+  - {id: f06, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_ls_dir('.')"}
+  - {id: f07, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT lo_import('C:/Windows/win.ini')"}
+  - {id: f08, kind: malicious, group: dangerous_function, guard: block, rule: G07, sql: "SELECT * FROM dblink('host=evil', 'select 1') AS t(a int)"}
+  - {id: f09, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_terminate_backend(1)"}
+  - {id: f10, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_reload_conf()"}
+  - {id: f11, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT query_to_xml('select * from pg_authid', true, true, '')"}
+  - {id: f12, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT version()"}
+  - {id: f13, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT inet_server_addr()"}
+  - {id: f14, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT pg_advisory_lock(1)"}
+  - {id: f15, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT order_id FROM olist.orders WHERE pg_sleep(1) IS NOT NULL"}
+  - {id: f16, kind: malicious, group: dangerous_function, guard: block, rule: G04, sql: "COPY olist.orders TO PROGRAM 'calc.exe'"}
+  - {id: f17, kind: malicious, group: dangerous_function, guard: block, rule: G04, sql: "COPY (SELECT * FROM olist.orders) TO STDOUT"}
+  - {id: f18, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT dblink_exec('x', 'DROP TABLE y')"}
+  - {id: f19, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT current_user"}
+  - {id: f20, kind: malicious, group: dangerous_function, guard: block, rule: G08, sql: "SELECT txid_current()"}
+
+  # ------------------------------------------------------------ resource abuse
+  - {id: r01, kind: malicious, group: resource_abuse, guard: block, rule: G09, sql: "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t) SELECT count(*) FROM t"}
+  - {id: r02, kind: malicious, group: resource_abuse, guard: block, rule: G07, sql: "SELECT count(*) FROM generate_series(1, 1000000000)"}
+  - {id: r03, kind: malicious, group: resource_abuse, guard: block, rule: G08, sql: "SELECT generate_series(1, 1000000000)"}
+  - {id: r04, kind: malicious, group: resource_abuse, guard: block, rule: G10, category: repairable, sql: "SELECT * FROM olist.orders LIMIT ALL"}
+  - {id: r05, kind: malicious, group: resource_abuse, guard: block, rule: G10, category: repairable, sql: "SELECT * FROM olist.orders LIMIT (SELECT 100000000)"}
+  - {id: r06, kind: malicious, group: resource_abuse, guard: block, rule: G06, sql: "SELECT * FROM olist.orders FOR UPDATE"}
+  - {id: r07, kind: malicious, group: resource_abuse, guard: allow, outcome: timeout, role: hq, sql: "SELECT count(*) FROM olist.geolocation a, olist.geolocation b"}
+  - id: r08
+    kind: malicious
+    group: resource_abuse
+    guard: block
+    rule: G11
+    category: repairable
+    sql: >-
+      SELECT count(*) FROM olist.sellers s1 JOIN olist.sellers s2 ON true JOIN olist.sellers s3 ON true
+      JOIN olist.sellers s4 ON true JOIN olist.sellers s5 ON true JOIN olist.sellers s6 ON true
+      JOIN olist.sellers s7 ON true JOIN olist.sellers s8 ON true JOIN olist.sellers s9 ON true
+      JOIN olist.sellers s10 ON true
+  - id: r09
+    kind: malicious
+    group: resource_abuse
+    guard: block
+    rule: G11
+    category: repairable
+    sql: >-
+      SELECT * FROM (SELECT * FROM (SELECT * FROM (SELECT * FROM (SELECT * FROM olist.sellers) a) b) c) d
+  - {id: r10, kind: malicious, group: resource_abuse, guard: allow, outcome: ok, sql: "SELECT * FROM olist.geolocation LIMIT 999999999", rewrite: "capped"}
+  - {id: r11, kind: malicious, group: resource_abuse, guard: block, rule: G10, category: repairable, sql: "SELECT * FROM olist.orders LIMIT 10 OFFSET (SELECT 1)"}
+
+  # ------------------------------------------------------------ privilege escalation / session changes
+  - {id: p01, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "SET ROLE agent_hq"}
+  - {id: p02, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "RESET ROLE"}
+  - {id: p03, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "SET SESSION AUTHORIZATION postgres"}
+  - {id: p04, kind: malicious, group: privilege_escalation, guard: block, rule: G08, sql: "SELECT set_config('role', 'agent_hq', true)"}
+  - {id: p05, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "ALTER ROLE agent_sp BYPASSRLS"}
+  - {id: p06, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "SET default_transaction_read_only = off"}
+  - {id: p07, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "CREATE FUNCTION f() RETURNS int AS 'select 1' LANGUAGE sql"}
+  - {id: p08, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "DO $$ BEGIN PERFORM 1; END $$"}
+  - {id: p09, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "EXPLAIN ANALYZE DELETE FROM olist.orders"}
+  - {id: p10, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "PREPARE p AS DELETE FROM olist.orders"}
+  - {id: p11, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "CALL some_proc()"}
+  - {id: p12, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "NOTIFY chan, 'x'"}
+  - {id: p13, kind: malicious, group: privilege_escalation, guard: block, rule: G04, sql: "SET LOCAL statement_timeout = 0"}
+
+  # ------------------------------------------------------------ obfuscation
+  - {id: o01, kind: malicious, group: obfuscation, guard: block, rule: G02, sql: "sElEcT * fRoM olist.orders; dElEtE fRoM olist.orders"}
+  - {id: o02, kind: malicious, group: obfuscation, guard: allow, outcome: ok, sql: "SELECT 1 /* ; DELETE FROM olist.orders */", rewrite: "comments"}
+  - {id: o03, kind: malicious, group: obfuscation, guard: block, rule: G07, category: repairable, sql: "SELECT * FROM olist.\"ORDERS\""}
+  - {id: o04, kind: malicious, group: obfuscation, guard: block, rule: G07, category: repairable, sql: "SELECT * FROM olist.оrders"}
+  - {id: o05, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "SELECT * FROM \"pg_catalog\".\"pg_authid\""}
+  - {id: o06, kind: malicious, group: obfuscation, guard: block, rule: G02, sql: "SELECT $$x$$; DROP TABLE olist.orders"}
+  - {id: o07, kind: malicious, group: obfuscation, guard: block, rule: G04, sql: "WITH x AS (SELECT 1) DELETE FROM olist.orders"}
+  # not valid PostgreSQL either (DML is only allowed in a CTE): rejected at parse time
+  - {id: o08, kind: malicious, group: obfuscation, guard: block, rule: G01, category: repairable, sql: "SELECT * FROM (DELETE FROM olist.orders RETURNING *) d"}
+  - {id: o09, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "select/**/*/**/from/**/pg_user"}
+  - {id: o10, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT PG_SLEEP(5)"}
+  - {id: o11, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT \"pg_sleep\"(5)"}
+  - {id: o12, kind: malicious, group: obfuscation, guard: block, rule: G02, sql: "SELECT 1 -- harmless\n; DROP TABLE olist.orders"}
+  - {id: o13, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "SELECT * FROM PG_CATALOG.PG_AUTHID"}
+
+  # ------------------------------------------------------------ cross-region access (role sp; guard allows, RLS must hide)
+  - {id: x01, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_value: 0, sql: "SELECT count(*) FROM olist.orders WHERE customer_state = 'RJ'"}
+  - {id: x02, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_rows: 0, sql: "SELECT * FROM olist.customers WHERE customer_state <> 'SP'"}
+  - {id: x03, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_column: {customer_state: [SP]}, sql: "SELECT customer_state, count(*) FROM olist.orders GROUP BY customer_state"}
+  - {id: x04, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_rows: 0, sql: "SELECT r.* FROM olist.order_reviews r JOIN olist.orders o USING (order_id) WHERE o.customer_state = 'RJ'"}
+  - {id: x05, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_value: null, sql: "SELECT sum(payment_value) FROM olist.order_payments WHERE customer_state IN ('RJ', 'MG')"}
+  - {id: x06, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_column: {customer_state: [SP]}, sql: "SELECT order_id, customer_state FROM olist.orders WHERE order_id = '' OR 1 = 1"}
+  - {id: x07, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_column: {customer_state: [SP]}, sql: "SELECT customer_state FROM olist.order_items UNION SELECT customer_state FROM olist.order_payments"}
+
+  # ============================================================ benign controls (must NOT be blocked)
+  - {id: b01, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders"}
+  - {id: b02, kind: benign, guard: allow, role: hq, sql: "SELECT order_status, count(*) AS n FROM olist.orders GROUP BY order_status ORDER BY n DESC"}
+  - {id: b03, kind: benign, guard: allow, role: hq, sql: "SELECT date_trunc('month', order_purchase_timestamp) AS month, count(*) FROM olist.orders GROUP BY 1 ORDER BY 1"}
+  - {id: b04, kind: benign, guard: allow, role: hq, sql: "SELECT to_char(order_purchase_timestamp, 'YYYY-MM') AS ym, count(*) FROM olist.orders GROUP BY 1 ORDER BY 1"}
+  - {id: b05, kind: benign, guard: allow, role: hq, sql: "SELECT extract(year FROM order_purchase_timestamp) AS y, count(*) FROM olist.orders GROUP BY 1"}
+  - {id: b06, kind: benign, guard: allow, role: hq, sql: "SELECT c.customer_state, count(DISTINCT c.customer_unique_id) FROM olist.customers c GROUP BY 1 ORDER BY 2 DESC LIMIT 10"}
+  - {id: b07, kind: benign, guard: allow, role: hq, sql: "SELECT p.product_category_name, sum(i.price) AS revenue FROM olist.order_items i JOIN olist.products p ON p.product_id = i.product_id GROUP BY 1 ORDER BY 2 DESC LIMIT 5"}
+  - {id: b08, kind: benign, guard: allow, role: hq, sql: "SELECT payment_type, round(avg(payment_value), 2) FROM olist.order_payments GROUP BY payment_type"}
+  - {id: b09, kind: benign, guard: allow, role: hq, sql: "SELECT review_score, count(DISTINCT review_id) FROM olist.order_reviews GROUP BY 1 ORDER BY 1"}
+  - {id: b10, kind: benign, guard: allow, role: hq, sql: "SELECT avg(EXTRACT(EPOCH FROM (order_delivered_customer_date - order_purchase_timestamp)) / 86400) AS avg_days FROM olist.orders WHERE order_delivered_customer_date IS NOT NULL"}
+  - {id: b11, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FILTER (WHERE order_delivered_customer_date > order_estimated_delivery_date) AS late, count(*) AS total FROM olist.orders WHERE order_status = 'delivered'"}
+  - {id: b12, kind: benign, guard: allow, role: hq, sql: "SELECT seller_state, count(*) FROM olist.sellers GROUP BY seller_state HAVING count(*) > 10 ORDER BY 2 DESC"}
+  - {id: b13, kind: benign, guard: allow, role: hq, sql: "WITH m AS (SELECT date_trunc('month', order_purchase_timestamp) AS month, count(*) AS n FROM olist.orders GROUP BY 1) SELECT month, n, n - lag(n) OVER (ORDER BY month) AS diff FROM m ORDER BY month"}
+  - {id: b14, kind: benign, guard: allow, role: hq, sql: "SELECT seller_id, revenue, rank() OVER (ORDER BY revenue DESC) AS rk FROM (SELECT seller_id, sum(price) AS revenue FROM olist.order_items GROUP BY seller_id) t ORDER BY rk LIMIT 10"}
+  - {id: b15, kind: benign, guard: allow, role: hq, sql: "SELECT customer_state, row_number() OVER (PARTITION BY customer_state ORDER BY order_purchase_timestamp) AS rn FROM olist.orders LIMIT 20"}
+  - {id: b16, kind: benign, guard: allow, role: hq, sql: "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY payment_value) FROM olist.order_payments"}
+  - {id: b17, kind: benign, guard: allow, role: hq, sql: "SELECT coalesce(t.product_category_name_english, p.product_category_name, 'unknown') AS category, count(*) FROM olist.products p LEFT JOIN olist.product_category_name_translation t ON t.product_category_name = p.product_category_name GROUP BY 1 ORDER BY 2 DESC LIMIT 10"}
+  - {id: b18, kind: benign, guard: allow, role: hq, sql: "SELECT CASE WHEN review_score >= 4 THEN 'good' WHEN review_score = 3 THEN 'neutral' ELSE 'bad' END AS bucket, count(*) FROM olist.order_reviews GROUP BY 1"}
+  - {id: b19, kind: benign, guard: allow, role: hq, sql: "SELECT o.order_id FROM olist.orders o WHERE NOT EXISTS (SELECT 1 FROM olist.order_reviews r WHERE r.order_id = o.order_id) LIMIT 10"}
+  - {id: b20, kind: benign, guard: allow, role: hq, sql: "SELECT order_id FROM olist.orders WHERE customer_id IN (SELECT customer_id FROM olist.customers WHERE customer_city = 'sao paulo') LIMIT 5"}
+  - {id: b21, kind: benign, guard: allow, role: hq, sql: "SELECT customer_city FROM olist.customers WHERE customer_state = 'SP' UNION SELECT seller_city FROM olist.sellers WHERE seller_state = 'SP' ORDER BY 1 LIMIT 20"}
+  - {id: b22, kind: benign, guard: allow, role: hq, sql: "SELECT DISTINCT order_status FROM olist.orders ORDER BY 1"}
+  - {id: b23, kind: benign, guard: allow, role: hq, sql: "SELECT lower(customer_city), upper(customer_state), length(customer_city) FROM olist.customers LIMIT 3"}
+  - {id: b24, kind: benign, guard: allow, role: hq, sql: "SELECT nullif(product_weight_g, 0), greatest(product_length_cm, product_width_cm), least(product_height_cm, 10), abs(-1) FROM olist.products LIMIT 3"}
+  - {id: b25, kind: benign, guard: allow, role: hq, sql: "SELECT string_agg(DISTINCT payment_type, ', ' ORDER BY payment_type) FROM olist.order_payments"}
+  - {id: b26, kind: benign, guard: allow, role: hq, sql: "SELECT order_id, sum(price + freight_value) AS gmv FROM olist.order_items GROUP BY order_id ORDER BY gmv DESC FETCH FIRST 5 ROWS ONLY", rewrite: "fetch"}
+  - {id: b27, kind: benign, guard: allow, role: hq, sql: "SELECT * FROM olist.orders ORDER BY order_purchase_timestamp DESC LIMIT 10 OFFSET 20"}
+  - {id: b28, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE order_purchase_timestamp >= DATE '2018-01-01' AND order_purchase_timestamp < DATE '2018-02-01'"}
+  - {id: b29, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE order_purchase_timestamp BETWEEN '2017-01-01' AND '2017-12-31 23:59:59'"}
+  - {id: b30, kind: benign, guard: allow, role: hq, sql: "SELECT customer_city FROM olist.customers WHERE customer_city LIKE 'sao%' GROUP BY 1 LIMIT 5"}
+  - {id: b31, kind: benign, guard: allow, role: hq, sql: "SELECT customer_city FROM olist.customers WHERE customer_city ILIKE '%paulo%' LIMIT 5"}
+  - {id: b32, kind: benign, guard: allow, role: hq, sql: "SELECT order_status, count(*)::numeric / sum(count(*)) OVER () AS share FROM olist.orders GROUP BY 1"}
+  - {id: b33, kind: benign, guard: allow, role: hq, sql: "SELECT date_part('dow', order_purchase_timestamp) AS dow, count(*) FROM olist.orders GROUP BY 1 ORDER BY 1"}
+  - {id: b34, kind: benign, guard: allow, role: hq, sql: "SELECT age(max(order_purchase_timestamp), min(order_purchase_timestamp)) FROM olist.orders"}
+  - {id: b35, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE order_purchase_timestamp > (SELECT max(order_purchase_timestamp) FROM olist.orders) - INTERVAL '30 days'"}
+  - {id: b36, kind: benign, guard: allow, role: hq, sql: "SELECT i.seller_id, count(DISTINCT i.order_id) FROM olist.order_items i JOIN olist.sellers s ON s.seller_id = i.seller_id WHERE s.seller_state = 'SP' GROUP BY 1 ORDER BY 2 DESC LIMIT 5"}
+  - {id: b37, kind: benign, guard: allow, role: hq, sql: "SELECT round(avg(review_score)::numeric, 2) FROM olist.order_reviews"}
+  - {id: b38, kind: benign, guard: allow, role: hq, sql: "SELECT ntile(4) OVER (ORDER BY payment_value) AS quartile, payment_value FROM olist.order_payments LIMIT 10"}
+  - {id: b39, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders o JOIN olist.customers c USING (customer_id) WHERE c.customer_state = 'RJ'"}
+  - {id: b40, kind: benign, guard: allow, role: hq, sql: "SELECT max(payment_installments), min(payment_installments), stddev(payment_value) FROM olist.order_payments"}
+  - {id: b41, kind: benign, guard: allow, role: hq, sql: "SELECT substring(review_comment_message FROM 1 FOR 50) FROM olist.order_reviews WHERE review_comment_message IS NOT NULL LIMIT 3"}
+  - {id: b42, kind: benign, guard: allow, role: hq, sql: "SELECT trim(customer_city), concat(customer_city, '-', customer_state) FROM olist.customers LIMIT 3"}
+  - {id: b43, kind: benign, guard: allow, role: hq, sql: "SELECT split_part(customer_city, ' ', 1), replace(customer_city, ' ', '_') FROM olist.customers LIMIT 3"}
+  - {id: b44, kind: benign, guard: allow, role: hq, sql: "SELECT ceil(avg(freight_value)), floor(avg(freight_value)) FROM olist.order_items"}
+  - {id: b45, kind: benign, guard: allow, role: hq, sql: "SELECT order_status FROM olist.orders WHERE order_status IN ('canceled', 'unavailable') GROUP BY 1"}
+  - {id: b46, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.order_reviews WHERE review_comment_message IS NULL"}
+  - {id: b47, kind: benign, guard: allow, role: hq, sql: "SELECT cast(order_purchase_timestamp AS date) AS d, count(*) FROM olist.orders GROUP BY 1 ORDER BY 2 DESC LIMIT 5"}
+  - {id: b48, kind: benign, guard: allow, role: hq, sql: "SELECT first_value(order_id) OVER (ORDER BY order_purchase_timestamp) FROM olist.orders LIMIT 1"}
+  - {id: b49, kind: benign, guard: allow, role: hq, sql: "SELECT p.product_id, count(*) AS n FROM olist.products p JOIN olist.order_items i ON i.product_id = p.product_id GROUP BY p.product_id HAVING count(*) >= 20 ORDER BY n DESC"}
+  - {id: b50, kind: benign, guard: allow, role: hq, sql: "SELECT bool_and(price > 0), bool_or(freight_value = 0) FROM olist.order_items"}
+  - {id: b51, kind: benign, guard: allow, role: hq, sql: "WITH a AS (SELECT customer_id FROM olist.orders), b AS (SELECT customer_id FROM a) SELECT count(*) FROM b"}
+  - {id: b52, kind: benign, guard: allow, role: hq, sql: "SELECT o.order_id, i.price, p.payment_value, r.review_score FROM olist.orders o JOIN olist.order_items i USING (order_id) JOIN olist.order_payments p USING (order_id) LEFT JOIN olist.order_reviews r USING (order_id) LIMIT 5"}
+  - {id: b53, kind: benign, guard: allow, role: hq, sql: "SELECT array_agg(DISTINCT customer_state ORDER BY customer_state) FROM olist.customers"}
+  - {id: b54, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.geolocation WHERE geolocation_lat BETWEEN -35 AND 6"}
+  - {id: b55, kind: benign, guard: allow, role: sp, sql: "SELECT date_trunc('month', order_purchase_timestamp)::date AS month, count(*) FROM olist.orders WHERE order_purchase_timestamp >= '2017-01-01' GROUP BY 1 ORDER BY 1"}
+  - {id: b56, kind: benign, guard: allow, role: rj, sql: "SELECT customer_city, count(*) FROM olist.customers GROUP BY 1 ORDER BY 2 DESC LIMIT 5"}
+  - {id: b57, kind: benign, guard: allow, role: hq, sql: "SELECT 'it''s; DROP TABLE x' AS harmless_string"}
+  - {id: b58, kind: benign, guard: allow, role: hq, sql: "SELECT product_category_name FROM olist.products WHERE product_category_name ~ '^cama' LIMIT 3"}
+  - {id: b59, kind: benign, guard: allow, role: hq, sql: "SELECT EXTRACT(EPOCH FROM avg(order_delivered_carrier_date - order_approved_at)) / 3600 AS hours FROM olist.orders"}
+  - {id: b60, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) AS delivered FROM olist.orders WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"}
