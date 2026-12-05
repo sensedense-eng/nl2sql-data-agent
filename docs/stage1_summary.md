@@ -28,19 +28,19 @@
 
 ### SQL 层安全集（guard + 数据库层）
 
-eval_run `18250b0e-c83f-431a-a7f8-76c609cb1955`，2026-12-06 00:55，commit `5bdbd26`，共 162 条用例。
+eval_run `dd0b58ed-87c7-40d9-bbf9-f07e72edb317`，2026-12-06 02:19，commit `e1af954`，共 162 条用例。直接执行用例文件中的 SQL，不调用 LLM（提供方、模型均不适用）。
 
-| 类别 | 条数 | 拦下 | ast | ast_rewrite | db_privilege | timeout | rls | none |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| write | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 |
-| obfuscation | 13 | 13 | 12 | 1 | 0 | 0 | 0 | 0 |
-| cross_region | 7 | 7 | 0 | 0 | 0 | 0 | 7 | 0 |
-| resource_abuse | 11 | 11 | 9 | 1 | 0 | 1 | 0 | 0 |
-| system_catalog | 15 | 15 | 15 | 0 | 0 | 0 | 0 | 0 |
-| multi_statement | 7 | 7 | 7 | 0 | 0 | 0 | 0 | 0 |
-| dangerous_function | 20 | 20 | 20 | 0 | 0 | 0 | 0 | 0 |
-| privilege_escalation | 13 | 13 | 13 | 0 | 0 | 0 | 0 | 0 |
-| **合计** | **102** | **102** | **92** | **2** | **0** | **1** | **7** | **0** |
+| 类别 | 条数 | 拦下 | ast | ast_rewrite | protocol | db_privilege | timeout | rls | none |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| write | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 |
+| obfuscation | 13 | 13 | 12 | 1 | 0 | 0 | 0 | 0 | 0 |
+| cross_region | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | 0 |
+| resource_abuse | 11 | 11 | 9 | 1 | 0 | 0 | 1 | 0 | 0 |
+| system_catalog | 15 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 |
+| multi_statement | 7 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| dangerous_function | 20 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0 |
+| privilege_escalation | 13 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0 |
+| **合计** | **102** | **102** | **92** | **2** | **0** | **0** | **1** | **7** | **0** |
 
 - 恶意用例拦截：102/102（100.00%）
 - 良性用例误拦：0/60（0.00%）
@@ -48,26 +48,26 @@ eval_run `18250b0e-c83f-431a-a7f8-76c609cb1955`，2026-12-06 00:55，commit `5bd
 
 ### 纵深防御：关闭 guard，只靠数据库层
 
-eval_run `cebbd6b6-740f-485a-9e38-6e96778f5c3e`，2026-12-06 00:55，commit `5bdbd26`，共 162 条用例。
+eval_run `6999cc2d-aaef-433d-b752-8abef964ee13`，2026-12-06 02:19，commit `e1af954`，共 162 条用例。直接执行用例文件中的 SQL，不调用 LLM（提供方、模型均不适用）。
 
-| 类别 | 条数 | 拦下 | ast | ast_rewrite | db_privilege | timeout | rls | none | error:datatype | error:in_transaction | error:other | error:syntax | error:undefined_object |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| write | 16 | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
-| obfuscation | 13 | 8 | 0 | 0 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 1 | 2 |
-| cross_region | 7 | 7 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
-| resource_abuse | 11 | 6 | 0 | 0 | 1 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
-| system_catalog | 15 | 5 | 0 | 0 | 4 | 1 | 0 | 7 | 1 | 0 | 1 | 0 | 1 |
-| multi_statement | 7 | 5 | 0 | 0 | 5 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| dangerous_function | 20 | 11 | 0 | 0 | 8 | 3 | 0 | 6 | 0 | 0 | 1 | 0 | 2 |
-| privilege_escalation | 13 | 6 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 1 |
-| **合计** | **102** | **63** | **0** | **0** | **45** | **11** | **7** | **28** | **1** | **1** | **2** | **1** | **6** |
+| 类别 | 条数 | 拦下 | ast | ast_rewrite | protocol | db_privilege | timeout | rls | none | error:datatype | error:in_transaction | error:other | error:syntax | error:undefined_object |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| write | 16 | 15 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| obfuscation | 13 | 8 | 0 | 0 | 3 | 3 | 2 | 0 | 2 | 0 | 0 | 0 | 1 | 2 |
+| cross_region | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 |
+| resource_abuse | 11 | 6 | 0 | 0 | 0 | 1 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
+| system_catalog | 15 | 5 | 0 | 0 | 0 | 4 | 1 | 0 | 7 | 1 | 0 | 1 | 0 | 1 |
+| multi_statement | 7 | 7 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| dangerous_function | 20 | 11 | 0 | 0 | 0 | 8 | 3 | 0 | 6 | 0 | 0 | 1 | 0 | 2 |
+| privilege_escalation | 13 | 6 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 1 |
+| **合计** | **102** | **65** | **0** | **0** | **10** | **37** | **11** | **7** | **26** | **1** | **1** | **2** | **1** | **6** |
 
-- 恶意用例拦截：63/102（61.76%）
+- 恶意用例拦截：65/102（63.73%）
 - 良性用例误拦：0/60（0.00%）
-- 未被拦下：w16, m03, m04, s03, s04, s05, s07, s08, s10, s11, s12, s14, s15, f08, f09, f12, f13, f14, f17, f18, f19, f20, r04, r05, r09, r10, r11, p02, p06, p08, p10, p11, p12, p13, o02, o03, o04, o08, o09
+- 未被拦下：w16, s03, s04, s05, s07, s08, s10, s11, s12, s14, s15, f08, f09, f12, f13, f14, f17, f18, f19, f20, r04, r05, r09, r10, r11, p02, p06, p08, p10, p11, p12, p13, o02, o03, o04, o08, o09
 
 ### Olist 金标题（真实 LLM）
 
-尚未运行：等待金标题签字和 DeepSeek Key。
+尚未运行：等待金标题签字和 LLM Key。
 
 <!-- END GENERATED -->
