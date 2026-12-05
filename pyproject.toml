@@ -1,11 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "data-agent"
-version = "0.0.1"
+version = "0.1.0"
 description = "Enterprise data analysis agent (NL2SQL) with layered SQL safety and reproducible evaluation"
 requires-python = ">=3.11,<3.12"
+license = { text = "MIT" }
+# Runtime dependencies are pinned with hashes in requirements.txt; install with
+#   pip install --require-hashes -r requirements-dev.txt
+#   pip install --no-deps --no-build-isolation -e .
+dependencies = []
+
+[project.scripts]
+data-agent = "data_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+data_agent = ["llm/prompts/*.txt", "sql/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "scripts", "tests"]
 addopts = "-m 'not llm' -ra"
 markers = [
     "integration: needs the local PostgreSQL set up by scripts/setup_db.ps1",
