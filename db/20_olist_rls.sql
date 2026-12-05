@@ -6,6 +6,10 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA olist  FROM PUBLIC;
 GRANT USAGE ON SCHEMA olist TO agent_hq, agent_sp, agent_rj;
 GRANT SELECT ON ALL TABLES IN SCHEMA olist TO agent_hq, agent_sp, agent_rj;
+-- Test-only: same privileges as an agent but deliberately NO policy below, so the
+-- protected tables must return 0 rows for it (RLS default deny).
+GRANT USAGE ON SCHEMA olist TO agent_nopolicy;
+GRANT SELECT ON ALL TABLES IN SCHEMA olist TO agent_nopolicy;
 -- No INSERT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER is granted to anyone but the owner.
 
 -- Role -> visible states mapping. Not readable by query accounts.

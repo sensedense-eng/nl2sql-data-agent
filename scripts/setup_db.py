@@ -38,6 +38,7 @@ LOGIN_ROLES = {  # role -> .env key
     "agent_rj": "AGENT_RJ_PASSWORD",
     "meta_rw": "META_RW_PASSWORD",
     "bird_ro": "BIRD_RO_PASSWORD",
+    "agent_nopolicy": "AGENT_NOPOLICY_PASSWORD",  # test-only, never in the app role mapping
 }
 DATABASES = {"olist": "olist_owner", "agent_meta": "meta_rw"}
 
@@ -96,6 +97,13 @@ def env_value(lines: list[str], key: str) -> str:
 def ensure_passwords() -> dict[str, str]:
     """Reuse passwords already in .env, generate missing ones, write .env. Returns role->password."""
     lines = read_env_lines()
+    # Add keys that are new in .env.example (with the example's non-secret default); never
+    # overwrite a value that already exists in .env.
+    for ex in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        if "=" in ex and not ex.lstrip().startswith("#"):
+            key = ex.split("=", 1)[0].strip()
+            if not any(line.startswith(f"{key}=") for line in lines):
+                lines.append(ex)
     out: dict[str, str] = {}
     for role, key in LOGIN_ROLES.items():
         value = env_value(lines, key) or secrets.token_urlsafe(32)
@@ -148,7 +156,7 @@ def copy_csv(cur: psycopg.Cursor, table: str, path: Path, columns: list[str]) ->
 
 EXPECTED_CONNECT = {  # role -> databases it may connect to (everything else must be False)
     "agent_hq": {"olist"}, "agent_sp": {"olist"}, "agent_rj": {"olist"},
-    "meta_rw": {"agent_meta"}, "bird_ro": set(),
+    "meta_rw": {"agent_meta"}, "bird_ro": set(), "agent_nopolicy": {"olist"},
 }
 
 

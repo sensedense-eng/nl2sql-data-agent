@@ -104,6 +104,34 @@ def test_region_sees_exactly_its_state(conns, table, role, state):
     assert scalar(conns[role], f"SELECT count(*) FROM olist.{table} WHERE customer_state <> %s", (state,)) == 0
 
 
+# ---------------------------------------------------------------- default deny (test-only account)
+@pytest.fixture(scope="module")
+def nopolicy():
+    c = connect("agent_nopolicy")   # skips until setup_db has created the account
+    c.autocommit = True
+    yield c
+    c.close()
+
+
+@pytest.mark.parametrize("table", PROTECTED)
+def test_role_without_policy_sees_nothing(nopolicy, table):
+    assert scalar(nopolicy, f"SELECT count(*) FROM olist.{table}") == 0
+
+
+def test_role_without_policy_still_has_select_privilege(nopolicy):
+    """Proves the 0 rows above come from RLS, not from a missing GRANT."""
+    assert scalar(nopolicy, "SELECT has_table_privilege('olist.orders', 'SELECT')") is True
+    assert scalar(nopolicy, "SELECT count(*) FROM olist.sellers") > 0
+
+
+def test_nopolicy_is_isolated(nopolicy):
+    assert scalar(nopolicy, """SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member
+                                WHERE r.rolname = 'agent_nopolicy'""") == 0
+    for dst in AGENTS:
+        with pytest.raises(errors.InsufficientPrivilege):
+            nopolicy.execute(f"SET ROLE {dst}")
+
+
 # ---------------------------------------------------------------- database CONNECT grants
 @pytest.mark.parametrize("role", AGENTS)
 def test_agent_database_privileges(conns, role):
