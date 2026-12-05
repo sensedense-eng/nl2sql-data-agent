@@ -26,6 +26,14 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1   # prompts for th
 `setup_db.ps1` never stores the superuser password; it generates passwords for the
 low-privilege accounts into the git-ignored `.env`.
 
+## License
+
+- **Code**: MIT, see [LICENSE](LICENSE).
+- **Data**: the Olist Brazilian E-Commerce dataset is **not included** in this repository.
+  It is published on Kaggle under **CC BY-NC-SA 4.0** (non-commercial, share-alike); download
+  it yourself and follow that license. The same applies to BIRD mini-dev (CC BY-SA 4.0),
+  which will be used for evaluation and is also not redistributed here.
+
 ## Data notes
 
 Known traps in the Olist data (duplicate review ids, non-unique zip prefixes in geolocation,
