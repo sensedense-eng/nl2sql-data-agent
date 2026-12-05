@@ -149,3 +149,4 @@ LLM 测试标记为 `llm`，默认不运行，CI 中也不运行。其余测试�
 | L21 | 2026-12-06 | T14 | 依赖数据规模的测试改为与数据规模无关：州的个数与 hq 实际看到的比较；截断测试用 orders 自交叉连接造出超过 1000 行；超时用例（安全集 r07 和 pipeline 测试）从 geolocation 两表交叉连接改为 orders 四表交叉连接（300⁴ 行，在 mini 数据上同样会超时）。r07 的意图（笛卡尔积耗尽资源）不变 | CI 用 mini 数据也能运行全部测试 |
 | L22 | 2026-12-06 | T15 | CI 中超级用户密码只放在 setup 这一步的环境变量里（比计划中的 job 级更窄），测试步骤拿不到；actions 按 commit SHA 固定版本；checkout 设置 `persist-credentials: false`。**CI 尚未真正运行过**（需要 push，按你的要求没有 push） | 最小权限，防供应链篡改 |
 | L23 | 2026-12-06 | T16 | `scan_secrets.py --tree REV` 扫描某个提交中的全部文件，只读 git 对象，不读工作区；版本号无效时退出码为 2 | CI 和 push 前都可以用 |
+| L24 | 2026-12-06 | T17 | 新起草 17 道金标题（g01–g17），加上原有 3 道陷阱题共 20 道，全部未签字。新增两道陷阱题：g03（订单数按 order_id 去重，不能数明细行）和 g14（客户按 customer_unique_id 识别；按 customer_id 的错误写法结果为 0）。g09 的评价数按 review_id 去重（已核实每个 review_id 只对应一个分数）。g11、g13 以 agent_sp 身份作答，g12 以 agent_rj 身份作答，题面不写州名，由 RLS 限定范围。测试锁定两点：每道题的 gold_sql 都能通过 guard（只允许自动补 LIMIT 这一种改写）；guard 重新生成的 SQL 与原 SQL 结果逐行相同 | guard 拒绝 gold SQL 或改变其语义时，评测会失真 |
