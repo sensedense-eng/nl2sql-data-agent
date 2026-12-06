@@ -47,9 +47,31 @@ def load_items(*, include_unsigned: bool = False) -> tuple[list[dict[str, Any]],
             raw = p.read_bytes()
             digest.update(raw)
             items += yaml.safe_load(raw.decode("utf-8"))["items"] or []
+    validate_items(items)
     if not include_unsigned:
         items = [it for it in items if it.get("reviewed_by") and it.get("reviewed_on")]
     return items, digest.hexdigest()
+
+
+ROLE_ITEM_MARKER = "我有权限"  # a role item's question says 只看我有权限看到的订单 without naming the region
+HQ_ACCOUNT = APP_ROLES["hq"]
+
+
+def validate_items(items: list[dict[str, Any]]) -> None:
+    """Fail loudly instead of defaulting: every item names the app account it is asked and scored as.
+
+    gold_sql and the prediction both run as that account, so a missing role would silently score a
+    regional question against the HQ answer. A role item must name a regional account.
+    """
+    for it in items:
+        iid = it.get("id", "<no id>")
+        role = it.get("role")
+        if not role:
+            raise ValueError(f"golden item {iid}: missing 'role' field")
+        if role not in ROLE_OF_ACCOUNT:
+            raise ValueError(f"golden item {iid}: role {role!r} is not an app account {sorted(ROLE_OF_ACCOUNT)}")
+        if ROLE_ITEM_MARKER in it.get("question", "") and role == HQ_ACCOUNT:
+            raise ValueError(f"golden item {iid}: role item must name a regional account, not {HQ_ACCOUNT}")
 
 
 def _norm(v: Any) -> Any:
