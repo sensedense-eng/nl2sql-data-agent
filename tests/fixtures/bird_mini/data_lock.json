@@ -1,0 +1,69 @@
+{
+ "comment": "Synthetic BIRD-shaped fixture for CI (scripts/make_bird_mini.py). Not BIRD data.",
+ "sources": {
+  "fixture": {
+   "generator": "scripts/make_bird_mini.py"
+  }
+ },
+ "questions": "questions.jsonl",
+ "files": {
+  "dump/mini_dev.sql": {
+   "bytes": 3203,
+   "sha256": "410217b59e51d99aed6c331374ce921dc2fa792e5afcfd491d8c25bc4b8907b3"
+  },
+  "minidev_2024/MINIDEV/dev_databases/league_mini/database_description/club.csv": {
+   "bytes": 236,
+   "sha256": "a89fa2d18ea2550b96e0e40487b24adfdb49745999b585c79dc1a15f1fabe95b"
+  },
+  "minidev_2024/MINIDEV/dev_databases/league_mini/database_description/game.csv": {
+   "bytes": 404,
+   "sha256": "024dcd29f520bde89b2408cd43a54269d27499aaefc17697f935a782b178e826"
+  },
+  "minidev_2024/MINIDEV/dev_databases/league_mini/database_description/scorer.csv": {
+   "bytes": 352,
+   "sha256": "15b26a1c3d8ba738a158d139205156930e094bc78dc754c6fbc827b6261054f6"
+  },
+  "minidev_2024/MINIDEV/dev_databases/shop_mini/database_description/item_code.csv": {
+   "bytes": 172,
+   "sha256": "152ce09882c33e736c4bb590ca9b8c484b85f9292d8cc41eb458491a4cbf0076"
+  },
+  "minidev_2024/MINIDEV/dev_databases/shop_mini/database_description/patron.csv": {
+   "bytes": 261,
+   "sha256": "de35468326aa71f0e803343dda5069272ccff1b2ea78addd0535a2cd90fa15ee"
+  },
+  "minidev_2024/MINIDEV/dev_databases/shop_mini/database_description/sale.csv": {
+   "bytes": 332,
+   "sha256": "1f409e4e63e25dab24055510f2e335a1db7435948c4c96ef990755c65a8ea03b"
+  },
+  "minidev_2024/MINIDEV/dev_tables.json": {
+   "bytes": 204,
+   "sha256": "3bec79a57e5ececda7ea08f35bbd796aae81e11352f6aac37320ce5ac23307f4"
+  },
+  "questions.jsonl": {
+   "bytes": 2470,
+   "sha256": "e6a2e75097e181976711b446840d4074547e03ba6688ac4ab72b83078b224648"
+  },
+  "import/BIRD_dev.noowner.sql": {
+   "bytes": 2900,
+   "sha256": "68373884a60dc0371d4e504cc521a0bd242c9a85f38d5df6f5d8ea2f57e397bc"
+  }
+ },
+ "import": {
+  "source": "dump/mini_dev.sql",
+  "removed_owner_to": {
+   "owner": "fixture_author",
+   "count": 6,
+   "first_line": 28,
+   "last_line": 79
+  },
+  "copy_rows": {
+   "public.patron": 8,
+   "public.sale": 8,
+   "public.item_code": 4,
+   "public.club": 4,
+   "public.game": 6,
+   "public.scorer": 8
+  },
+  "copy_rows_total": 38
+ }
+}

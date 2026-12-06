@@ -1,0 +1,55 @@
+# BIRD mini-dev smoke subset (stage 2, task T3; src/data_agent/bird/subset.py)
+# seed 20261206; 50 items; stratified by db_id (min 3 per db), then difficulty;
+# at least one simple and one moderate item.
+# questions file sha256 ff8b561724d8e643bc906434e9e612cc43a782a385764f1c288ffe82c73cbc2c
+# question_id  db_id  difficulty
+3	california_schools	moderate
+21	california_schools	challenging
+28	california_schools	challenging
+30	california_schools	challenging
+40	california_schools	challenging
+49	card_games	simple
+50	card_games	moderate
+60	card_games	challenging
+77	card_games	challenging
+87	card_games	challenging
+98	card_games	challenging
+110	card_games	challenging
+123	codebase_community	moderate
+139	codebase_community	challenging
+144	codebase_community	challenging
+154	debit_card_specializing	challenging
+159	debit_card_specializing	challenging
+161	debit_card_specializing	challenging
+168	european_football_2	challenging
+171	european_football_2	moderate
+189	european_football_2	challenging
+209	financial	challenging
+215	financial	challenging
+221	financial	challenging
+228	financial	challenging
+239	financial	challenging
+245	formula_1	challenging
+251	formula_1	challenging
+254	formula_1	challenging
+258	formula_1	challenging
+285	formula_1	challenging
+295	student_club	challenging
+307	student_club	challenging
+321	student_club	challenging
+323	student_club	challenging
+334	superhero	challenging
+349	superhero	challenging
+365	superhero	challenging
+375	superhero	challenging
+381	superhero	challenging
+408	thrombosis_prediction	challenging
+419	thrombosis_prediction	challenging
+450	thrombosis_prediction	challenging
+454	thrombosis_prediction	challenging
+460	thrombosis_prediction	challenging
+463	thrombosis_prediction	challenging
+464	thrombosis_prediction	challenging
+477	toxicology	challenging
+480	toxicology	challenging
+498	toxicology	challenging

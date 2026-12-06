@@ -1,0 +1,33 @@
+# LLM prices for budget control and cost estimates (stage 2, decision S2-16).
+# Source: official pricing page https://ai.google.dev/gemini-api/docs/pricing (redirects to
+# https://aistudio.google.com/docs/pricing), Standard / Paid tier, USD per 1M tokens.
+# Read on 2026-12-07 (fetched, then the two blocks re-read verbatim in a browser). Re-read before relying
+# on these numbers later: prices change (see gemini-3.8-flash).
+# Output price includes thinking tokens ("Output price (including thinking tokens)").
+# cached_input: implicit caching price, applied to usageMetadata.cachedContentTokenCount.
+read_on: "2026-12-07"
+source: https://aistudio.google.com/docs/pricing
+currency: USD
+per_tokens: 1000000
+models:
+  gemini-4-hydrogen:
+    - {from: "2026-01-01", input: 1.50, output: 7.50, cached_input: 0.075}
+  gemini-3.8-flash:
+    - {from: "2026-01-01", until: "2026-12-31", input: 0.75, output: 3.75, cached_input: 0.075}
+    - {from: "2027-01-01", input: 1.50, output: 7.50, cached_input: 0.15}
+  # DeepSeek (decision S2-20). Source: https://api-docs.deepseek.com/quick_start/pricing/ , read 2026-12-07
+  # in a browser. Model deepseek-flash = DeepSeek-V4.1-Flash-1017 ("MODEL VERSION" row), USD per 1M tokens.
+  # The main rates are PEAK: 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday, "excluding Chinese public
+  # holidays"; all other hours (weekends, those holidays) are OFF-PEAK at half price. Holidays are not
+  # modelled: a call on one is charged at peak here (over-estimate, never under). Output includes reasoning
+  # (usage.completion_tokens contains completion_tokens_details.reasoning_tokens). Valid from the read date:
+  # earlier prices were not checked.
+  deepseek-flash:
+    - from: "2026-12-07"
+      read_on: "2026-12-07"
+      source: https://api-docs.deepseek.com/quick_start/pricing/
+      input: 0.30
+      output: 1.20
+      cached_input: 0.006
+      offpeak: {input: 0.15, output: 0.60, cached_input: 0.003}
+      peak_utc: ["01:00-04:00", "06:00-10:00"]

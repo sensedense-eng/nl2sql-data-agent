@@ -17,3 +17,6 @@ data/bird/
 # local outputs
 eval/reports/*.local.*
 *.log
+
+# T12 fixture: the prepared import copy is generated (scripts/prepare_bird_dump.py)
+tests/fixtures/bird_mini/import/

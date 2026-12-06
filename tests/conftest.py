@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import psycopg
@@ -8,6 +9,8 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV = dotenv_values(ROOT / ".env") if (ROOT / ".env").exists() else {}
+# Same rule as config.load_settings: the process environment wins (CI, or a throwaway local cluster).
+ENV.update({k: os.environ[k] for k in ("PG_HOST", "PG_PORT") if k in os.environ})
 
 ROLE_KEYS = {
     "agent_hq": "AGENT_HQ_PASSWORD",

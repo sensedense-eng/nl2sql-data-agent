@@ -1,0 +1,5 @@
+original_column_name,column_name,column_description,data_format,value_description
+patron_id,patron id,the patron id of the patron,integer,
+name,name,the name of the patron,text,
+city,city,the city of the patron,text,
+vip,vip,the vip of the patron,boolean,

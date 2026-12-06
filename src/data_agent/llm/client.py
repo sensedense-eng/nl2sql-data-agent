@@ -22,6 +22,16 @@ class LLMError(Exception):
     """LLM call failed. The message never contains the API key."""
 
 
+class RunPaused(Exception):
+    """Stops an evaluation run before the current item (the runner stores a checkpoint). Not an LLMError,
+    so the pipeline does not turn it into a per-item failure."""
+
+
+class QuotaExhausted(RunPaused):
+    """The provider refuses for lack of quota or balance: a persistent 429, or DeepSeek's 402
+    Insufficient Balance. Pausing beats recording every remaining item as a failure."""
+
+
 @dataclass
 class LLMResponse:
     text: str
@@ -37,6 +47,13 @@ class LLMResponse:
     reasoning_chars: int = 0
     # usage.completion_tokens_details.reasoning_tokens, when the provider reports it
     reasoning_tokens: int | None = None
+    # cache hits inside prompt_tokens (Gemini native cachedContentTokenCount, DeepSeek prompt_cache_hit_tokens)
+    cached_tokens: int | None = None
+    # True when completion_tokens already contains reasoning_tokens (OpenAI convention, DeepSeek);
+    # False for Gemini native, where candidatesTokenCount excludes thoughtsTokenCount
+    output_includes_reasoning: bool = False
+    # set by llm.budget.BudgetedLLM from the measured usage and config/llm_prices.yaml
+    cost_usd: float | None = None
 
 
 class LLMClient(Protocol):
@@ -61,7 +78,7 @@ def thinking_options(provider: str, level: str) -> dict[str, Any]:
 
 class OpenAICompatClient:
     def __init__(self, settings: Settings, *, provider: str | None = None, http_client: Any = None,
-                 timeout_s: float = 60.0):
+                 timeout_s: float = 60.0, max_retries: int = 1):
         from openai import OpenAI
 
         cfg = settings.llm(provider)
@@ -75,7 +92,7 @@ class OpenAICompatClient:
             api_key=self._secret,
             base_url=cfg.base_url,
             timeout=timeout_s,
-            max_retries=1,  # one retry on connection errors / 5xx / 429, handled by the SDK
+            max_retries=max_retries,  # retries on connection errors / 5xx / 429, handled by the SDK
             http_client=http_client,
         )
 
@@ -93,6 +110,9 @@ class OpenAICompatClient:
                 **thinking_options(self.provider, self.thinking),
             )
         except Exception as e:  # noqa: BLE001 - normalise every SDK/transport error
+            status = getattr(e, "status_code", None)
+            if status in (402, 429):    # after the SDK's retries: balance or quota, the run pauses
+                raise QuotaExhausted(self._scrub(f"HTTP {status}: {type(e).__name__}: {e}"[:500])) from None
             raise LLMError(self._scrub(f"{type(e).__name__}: {e}")) from None
         latency = int((time.perf_counter() - t0) * 1000)
         choice = resp.choices[0] if resp.choices else None
@@ -110,6 +130,8 @@ class OpenAICompatClient:
             finish_reason=getattr(choice, "finish_reason", None) if choice else None,
             reasoning_chars=len(getattr(choice.message, "reasoning_content", None) or "") if choice else 0,
             reasoning_tokens=getattr(details, "reasoning_tokens", None),
+            cached_tokens=_cached_tokens(usage),
+            output_includes_reasoning=True,
         )
 
     def list_models(self) -> list[str]:
@@ -118,6 +140,15 @@ class OpenAICompatClient:
             return sorted(m.id for m in self._client.models.list())
         except Exception as e:  # noqa: BLE001
             raise LLMError(self._scrub(f"{type(e).__name__}: {e}")) from None
+
+
+def _cached_tokens(usage: Any) -> int | None:
+    """DeepSeek: usage.prompt_cache_hit_tokens (= prompt_tokens_details.cached_tokens, API reference
+    read 2026-12-07); OpenAI-style providers: prompt_tokens_details.cached_tokens."""
+    hit = getattr(usage, "prompt_cache_hit_tokens", None)
+    if hit is None:
+        hit = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None)
+    return hit
 
 
 @dataclass

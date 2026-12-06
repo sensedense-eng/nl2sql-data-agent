@@ -1,0 +1,9 @@
+Tables:
+<<<SCHEMA
+$schema
+SCHEMA>>>
+
+${evidence_block}Question:
+<<<QUESTION
+$question
+QUESTION>>>

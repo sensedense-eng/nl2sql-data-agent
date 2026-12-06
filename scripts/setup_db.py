@@ -103,8 +103,11 @@ def env_value(lines: list[str], key: str) -> str:
     return ""
 
 
-def ensure_passwords() -> dict[str, str]:
-    """Reuse passwords already in .env, generate missing ones, write .env. Returns role->password."""
+def ensure_passwords(roles: dict[str, str] = LOGIN_ROLES) -> dict[str, str]:
+    """Reuse passwords already in .env, generate missing ones, write .env. Returns role->password.
+
+    roles maps role -> .env key (default: this script's LOGIN_ROLES; setup_bird.py passes bird_owner).
+    """
     lines = read_env_lines()
     # Add keys that are new in .env.example (with the example's non-secret default); never
     # overwrite a value that already exists in .env.
@@ -114,7 +117,7 @@ def ensure_passwords() -> dict[str, str]:
             if not any(line.startswith(f"{key}=") for line in lines):
                 lines.append(ex)
     out: dict[str, str] = {}
-    for role, key in LOGIN_ROLES.items():
+    for role, key in roles.items():
         value = env_value(lines, key) or secrets.token_urlsafe(32)
         out[role] = value
         for i, line in enumerate(lines):

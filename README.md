@@ -26,6 +26,18 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1   # prompts for th
 `setup_db.ps1` never stores the superuser password; it generates passwords for the
 low-privilege accounts into the git-ignored `.env`.
 
+## Before your first commit: install the pre-commit hook
+
+```powershell
+.venv\Scripts\python scripts\install_hooks.py
+```
+
+This sets `core.hooksPath` to the versioned [scripts/hooks](scripts/hooks). From then on every
+`git commit` runs [scripts/scan_secrets.py](scripts/scan_secrets.py) on the staged files (API keys,
+passwords, connection strings, SCRAM verifiers, `.env`, raw Olist / BIRD data) and **refuses the
+commit** on any finding. The hook fails closed: no Python or no scanner also means no commit. Do not
+bypass it with `--no-verify`. CI scans the whole tree again (`scan_secrets.py --tree HEAD`).
+
 ## License
 
 - **Code**: MIT, see [LICENSE](LICENSE).

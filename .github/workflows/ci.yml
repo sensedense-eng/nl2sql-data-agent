@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]      # branches are checked through their pull request (stage2_plan F5)
   pull_request:
 
 permissions:
@@ -24,14 +25,16 @@ jobs:
     env:
       PGHOST: localhost
       PGPORT: "5432"
-      PGUSER: postgres
       DATA_AGENT_DATA_DIR: tests/fixtures/olist_mini   # synthetic data; data/raw is never in the repo
+      # synthetic BIRD-shaped fixture (stage 2, T12); no BIRD data in CI
+      DATA_AGENT_BIRD_DIR: tests/fixtures/bird_mini
+      DATA_AGENT_BIRD_LOCK: tests/fixtures/bird_mini/data_lock.json
       PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0 (node24)
         with:
           python-version: "3.11"
 
@@ -45,8 +48,24 @@ jobs:
 
       - name: Roles, databases, RLS and the mini fixture
         env:
+          PGUSER: postgres
           PGPASSWORD: postgres   # superuser: this step only, never visible to the tests
         run: python scripts/setup_db.py --data-dir "$DATA_AGENT_DATA_DIR"
 
+      - name: BIRD fixture, same path as the real import (fixture up to date, prepare, import as bird_owner)
+        env:
+          PGUSER: postgres
+          PGPASSWORD: postgres   # superuser: the three actions of decision S2-9 only
+        run: |
+          psql --version
+          python scripts/make_bird_mini.py --check
+          python scripts/prepare_bird_dump.py
+          python scripts/setup_bird.py
+
+      - name: BIRD self-checks on the fixture (evaluator CLI)
+        run: |
+          python eval/run_bird.py --mode selfcheck-raw --subset full
+          python eval/run_bird.py --mode selfcheck-guard --subset full
+
       - name: Tests (no LLM calls)
-        run: python -m pytest -m "not llm" -ra
+        run: python -m pytest -m "not llm and not bird_full" -ra  # no BIRD data in CI (stage2_plan)

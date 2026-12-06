@@ -1,4 +1,4 @@
-# 企业数据分析 Agent（NL2SQL）设计方案 v0.3.1
+# 企业数据分析 Agent（NL2SQL）设计方案 v0.3.2
 
 > 状态：v0.2 已审核通过；v0.3 补充第 0 阶段的实现细节和安全要求。当前处于第 0 阶段。
 > 原则：文中所有数字都只是**目标值或配置值**；实测指标只能来自评测脚本写入数据库的结果，报告由脚本生成。
@@ -11,6 +11,7 @@
 | v0.2 | 2026-12-05 | 记录 D1–D12 决策；阶段顺序改为"安全层 → 评测器和基线 → 逐项增强"；空结果自修复改为独立开关；增加数据内间接提示词注入类别和 RLS 自修复用例；评测器自检分两次；第 1 阶段接入 GitHub Actions 和依赖锁定；写明 1 月底的最低交付 |
 | v0.3 | 2026-12-05 | 超级用户密码只在 `setup_db.ps1` 里交互输入，不写入任何文件；低权限账号密码由脚本随机生成，以 SCRAM 校验值的形式发给服务器；首次提交前扫描暂存区；统计"修复作废"次数；根据 CSV 实测确定主键（`order_reviews` 用复合主键）；CI 用的 mini 夹具移到第 1 阶段；GitHub 仓库定为公开的 `nl2sql-data-agent` |
 | v0.3.1 | 2026-12-06 | RLS 改用 `session_user`，并写明它依赖"每个业务角色一个登录账号"；`setup_db` 跑完后校验 CONNECT 授权；新增金标题原则和口径决定（D16、D17） |
+| v0.3.2 | 2026-12-07 | 第 3 阶段的累加配置改为 A → A+V（列值提示）→ +F（few-shot）→ +R（自修复，D-err / D-all 分开）；schema 检索改为单独的省输入费用实验；防过拟合原则；全量报告分为 smoke 50（开发集）与其余 450 题（holdout），头条取 holdout（D18–D20） |
 
 ---
 
@@ -333,8 +334,11 @@ CREATE POLICY p_region ON olist.orders FOR SELECT TO agent_sp, agent_rj
 |---|---|---|
 | `smoke` | 50 题 | 按难度分层抽样，固定随机种子，题目 id 写入 `eval/bird/smoke_ids.txt` 并提交 |
 | `full` | 500 题（V1 全集） | 全量 |
+| `holdout` | 450 题 | `full` 去掉 `smoke` 的 50 题（D20） |
 
 调试和迭代只看 `smoke`；`full` 只在出正式报告时运行。
+
+**开发集与 holdout（D20）**：smoke 的 50 题已经做过错题分析，改进方案是看着这些错题定的，所以 smoke 上的提升只作为开发参考。全量报告分两部分：smoke 50 题和其余 450 题（holdout）。**改进幅度的头条取 holdout**：同一批 450 题上，配置 A 与最终配置逐题配对比较（McNemar 精确检验），再附各自分数和 Wilson 95% 区间。holdout 的题目在开发期间不看错题、不看逐题结果。
 
 ### 3.3 EX 计算与评测器自检
 
@@ -350,21 +354,25 @@ CREATE POLICY p_region ON olist.orders FOR SELECT TO agent_sp, agent_rj
 | 自检 1 `bird_selfcheck_raw` | 把 gold SQL 当作 pred，**不经过 guard**，直接在 `bird_ro` 下执行 | 验证评测器本身 | EX 必须 = 100%（剔除 gold 执行失败的题目后）。不满足就停下排查，不产出任何报告 |
 | 自检 2 `bird_selfcheck_guard` | 把 gold SQL 当作 pred，**经过 guard**（使用评测模式的白名单和 LIMIT 设置） | 衡量 guard 在真实 SQL 上的误拦率 | 统计被拦截的题数和对应规则编号，写入报告；不设通过门槛，按结果调整白名单（每次调整记录在 ADR 中） |
 
-### 3.4 配置（累加式）
+### 3.4 配置（累加式，D18）
 
 | 配置 | 内容 |
 |---|---|
 | A 基线 | 零样本；完整 schema + `evidence` |
-| B | A + 检索（BM25，D4） |
-| C | B + few-shot |
-| D-err | C + `repair_on_error` |
-| D-all | C + `repair_on_error` + `repair_on_empty` |
+| A+V | A + 列值提示：按题目从列值索引中检索匹配的实际取值，放进提示词（方案见 `docs/value_hints_design.md`） |
+| +F | A+V + few-shot |
+| +R D-err | +F + `repair_on_error` |
+| +R D-all | +F + `repair_on_error` + `repair_on_empty` |
+| 单独实验：schema 检索 | 在当时的最好配置上，把完整 schema 换成检索出的表（BM25，D4），报告它对 EX 和输入费用的影响。不进入累加链 |
+
+- **顺序的依据**：配置 A 在 hydrogen 上的 11 道错题中，值格式 6 题（其中文本取值 3 题），表或字段选错 0 题（`docs/bird_error_analysis_A.md`）。完整 schema 每题 2,087–8,410 token，放得下，所以检索在 BIRD 上主要是省输入费用，而不是提高 EX。
+- **防过拟合（D19）**：每一项改进都必须是通用机制，对任意数据库和题目都以同样方式起作用。不针对具体题目或具体取值写规则、提示词或样例（例如提示词中不能出现 India 或 SLE 这类内容）；阈值和参数只在 smoke 上调，定下后再跑 holdout。
 
 - 自修复的两种设置**分别报告**，以便看清空结果修复是帮了忙还是改坏了正确的空结果。
 - **few-shot 来源（D8）**：用 BIRD train 集的问题和 SQL，经 sqlglot 从 SQLite 转写为 PG，转写失败的丢弃。**限时 1 个工作日**；如果转写失败率超过 30%，或者到时仍未完成，改为人工挑选约 30 条转写好的样例，并在报告中写明。few-shot 绝不能取自 mini-dev 本身。
 - **次数（D9）**：开发期每个配置跑 1 遍；正式报告每个配置跑 3 遍，报告均值和极差。正式跑之前，先用 smoke 实测的 token 数（存在 `eval_run.usage`）估算费用，给你确认。
 - `temperature=0`，并记录模型名。
-- B 有可能不如 A，无论结果如何都照实报告，并用 trace 分析原因。
+- 任何一项都可能不如上一项（例如 A+V 不如 A），无论结果如何都照实报告，并用 trace 分析原因。
 
 ### 3.5 与 PostgreSQL 的对接
 
@@ -458,18 +466,19 @@ CREATE POLICY p_region ON olist.orders FOR SELECT TO agent_sp, agent_rj
   - 配置 A 跑一遍 smoke，写入 `eval_run`；用实测 token 数生成费用估算。
   - `python -m eval.report --latest` 生成报告。
 
-### 第 3 阶段：检索 → few-shot → 自修复 → 呈现（逐项）
+### 第 3 阶段：列值提示 → few-shot → 自修复 → 呈现（逐项）；schema 检索单独实验
 
 每完成一项，就跑一次 smoke 并写入 `eval_run`，报告中展示累加效果：
 
 | 步骤 | 内容 | 测试 |
 |---|---|---|
-| 3.1 检索 | `semantic/*.yaml`、术语表（如"客户数"→`count(distinct customer_unique_id)`、"GMV"、"迟到"）、BM25 + jieba | `test_retriever.py`：在约 30 条"问题 → 必需表"标注上计算 recall@k；根据数据决定是否加向量模型（D4）。跑 smoke，记为配置 B |
-| 3.2 few-shot | BIRD train 转写（限时，D8）+ Olist 示例；相似度检索 | 转写成功率写入 ADR；跑 smoke，记为配置 C |
+| 3.1 列值提示 | 列值索引和按题目匹配（`docs/value_hints_design.md`）；Olist 只索引不受 RLS 保护的列 | `test_value_hints.py`（匹配和提示词上限）、`test_value_hints_rls.py`（sp 的提示词中不出现只有 RJ 能看到的值）。跑 smoke，记为 A+V |
+| 3.2 few-shot | BIRD train 转写（限时，D8）+ Olist 示例；相似度检索 | 转写成功率写入 ADR；跑 smoke，记为 +F |
 | 3.3 自修复 | 两个开关；"意图不变"校验；遇到原样返回的 SQL 即停止 | `test_repair.py`：用假 LLM 测尝试次数上限、安全类拒绝不重试、删除过滤条件的修复被作废。跑 smoke，记为 D-err 和 D-all |
+| 3.3b schema 检索（单独实验） | `semantic/*.yaml`、术语表（如"客户数"→`count(distinct customer_unique_id)`、"GMV"、"迟到"）、BM25 + jieba | `test_retriever.py`：在约 30 条"问题 → 必需表"标注上计算 recall@k（D4）。在当时最好的配置上跑 smoke，报告 EX 和每题输入 token 的变化 |
 | 3.4 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | `test_chart.py`、`test_numcheck.py` |
 | 3.5 自然语言层安全集 | 包括数据内间接注入和越权 + 自修复 | 写入 `eval_run(kind='security_nl')` |
-| 3.6 正式报告 | 确认费用后，在 full 上把 A / B / C / D-err / D-all 各跑 3 遍 | 由 `report.py` 生成 |
+| 3.6 正式报告 | 确认费用后在 full 上跑（次数和配置按 stage2_plan 的预算方案，等你确认）。报告分 smoke 50 和 holdout 450 两部分，头条是 holdout 上配置 A 与最终配置的配对比较（D20） | 由 `report.py` 生成 |
 
 ### 第 4 阶段：FastAPI + Streamlit + 缓存
 
@@ -538,3 +547,6 @@ README 写明从零复现每一个报告数字的步骤。
 | D15 | 保留"修复后必须保留原过滤条件"的检查，并统计作废次数 |
 | D16 | RLS 采用 `session_user` 方案，前提是每个业务角色一个登录账号（由 `test_rls.py` 守住） |
 | D17 | 口径：「评价数」= `count(DISTINCT review_id)`，「有评价的订单数」= `count(DISTINCT order_id)`，禁止按行数统计，回答时必须说明所用口径；按地区求坐标时，先按邮编聚合成一个点，再按订单加权（详见 `docs/data_notes.md`） |
+| D18 | 2026-12-07：第 3 阶段累加配置为 A → A+V（列值提示）→ +F（few-shot）→ +R（D-err、D-all 分别报告）。schema 检索不进累加链，作为单独的省输入费用实验，报告其对 EX 和费用的影响。依据是配置 A 的错题分析 |
+| D19 | 2026-12-07：**防过拟合原则**。改进必须是通用机制；不针对具体题目或具体取值写规则、提示词或 few-shot 样例（例如提示词中不得出现 India、SLE 等错题中的取值）；参数只在 smoke 上调，定下后不再根据 holdout 修改。代码评审时逐条检查提示词和规则是否含有 mini-dev 题目中的具体取值 |
+| D20 | 2026-12-07：全量报告分为 smoke 50 题（开发集，已做错题分析）和其余 450 题（holdout）。改进幅度的头条来自 holdout，smoke 上的提升只作开发参考；开发期间不查看 holdout 的逐题结果 |

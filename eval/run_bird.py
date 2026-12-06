@@ -1,0 +1,176 @@
+"""BIRD mini-dev evaluation (stage 2, task T6). Needs the local import (scripts/setup_bird.ps1).
+
+    python eval/run_bird.py --mode selfcheck-raw   --subset full     # self-check 1
+    python eval/run_bird.py --mode selfcheck-guard --subset full     # self-check 2
+    python eval/run_bird.py --mode selfcheck-raw   --subset ids:3,21
+    python eval/run_bird.py --mode selfcheck-raw   --subset full --resume <eval_run_id>
+    python eval/run_bird.py --mode pipeline --config A --subset smoke --budget-usd 3   # real LLM calls
+
+Results: meta.eval_run (kind bird_selfcheck_raw / bird_selfcheck_guard / bird_ex) and one meta.eval_item
+per item, written as soon as it is scored.
+
+Pipeline mode (decision S2-16): --provider gemini (default): the native API (thinking tokens are reported
+and billed), model GEMINI_MODEL or --model. --provider deepseek (decision S2-20): the OpenAI-compatible API,
+model DEEPSEEK_MODEL or --model; usage.completion_tokens includes reasoning_tokens, cache hits are
+prompt_cache_hit_tokens, peak / off-peak prices by call time. Thinking level: --thinking, else LLM_THINKING
+for the provider named in LLM_PROVIDER, else the provider's lowest level. Every call is charged at
+config/llm_prices.yaml; the run stops before a call that could cross --budget-usd or --max-calls and can be
+resumed with --resume (the spend so far carries over, the limits apply to the whole eval_run).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import uuid
+
+from data_agent.bird.data import load_items, tables_by_db
+from data_agent.bird import catalog
+from data_agent.bird.compare import write_report
+from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
+                                   run)
+from data_agent.llm.budget import BudgetedLLM, Usage, load_prices, price_for
+from data_agent.llm.client import OpenAICompatClient
+from data_agent.llm.gemini_native import GeminiNativeClient
+from data_agent.trace.recorder import TraceRecorder
+from data_agent.bird.store import MetaStore
+from data_agent.bird.subset import SEED, SMOKE_PATH, read_ids
+from data_agent.bird.lock import load_lock
+from data_agent.bird.policy import EVAL_LIMIT, TIMEOUT_MS
+from data_agent.config import PROVIDERS, load_settings
+from data_agent.db.executor import Executor
+
+
+def select(items, subset: str):  # type: ignore[no-untyped-def]
+    if subset == "full":
+        return items, {"subset": "full"}
+    if subset == "smoke":
+        ids = set(read_ids())
+        return [it for it in items if it.question_id in ids], {"subset": "smoke", "seed": SEED,
+                                                                 "file": SMOKE_PATH.name}
+    if subset.startswith("ids:"):
+        ids = {int(x) for x in subset[4:].split(",") if x.strip()}
+        chosen = [it for it in items if it.question_id in ids]
+        if len(chosen) != len(ids):
+            raise SystemExit(f"unknown ids: {sorted(ids - {it.question_id for it in chosen})}")
+        return chosen, {"subset": "ids", "ids": sorted(ids)}
+    raise SystemExit(f"--subset must be full, smoke or ids:..., not {subset!r}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", required=True, choices=sorted(MODES))
+    ap.add_argument("--subset", default="smoke")
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--resume", type=uuid.UUID)
+    ap.add_argument("--budget-usd", type=float, help="pipeline: dollar limit for the whole eval_run (required)")
+    ap.add_argument("--max-calls", type=int, help="pipeline: call limit for the whole eval_run "
+                                                   "(default: number of items)")
+    ap.add_argument("--provider", default="gemini", choices=("gemini", "deepseek"), help="pipeline: LLM provider")
+    ap.add_argument("--model", help="pipeline: model id (default <PROVIDER>_MODEL)")
+    ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
+    ap.add_argument("--compare-to", type=uuid.UUID, help="base eval_run_id: write a paired comparison report "
+                                                          "(eval/bird/reports/) when the run completes")
+    args = ap.parse_args(argv)
+    if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
+        raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
+
+    settings = load_settings()
+    lock = load_lock()
+    items, sha = load_items(lock)
+    chosen, spec = select(items, args.subset)
+    tables = tables_by_db(lock)
+    config = {"timeout_ms_each": 30_000, "gold_limit": None, "pred_limit": None if args.mode == "selfcheck-raw"
+              else 100_000, "account": "bird_ro", "search_path": "bird"}
+    llm = None
+
+    def progress(k: int, n: int, rec: dict) -> None:  # type: ignore[type-arg]
+        x = rec["detail"]
+        if "llm" in x:
+            u = x["llm"]
+            print(f"[{k}/{n}] item {rec['item_id']} {rec['db_id']}: {x['outcome']} ex={int(x['ex_official'])} "
+                  f"in {u['prompt_tokens']} out {u['output_tokens']} think {u['thoughts_tokens']} "
+                  f"${(u['cost_usd'] or 0):.4f}" + (f" rule {rec['rule_id']}" if rec["rule_id"] else ""), flush=True)
+        elif x["outcome"] != "ok" or not x["ex_official"] or k % 50 == 0:
+            print(f"[{k}/{n}] item {rec['item_id']} {rec['db_id']}: {x['outcome']} ex={int(x['ex_official'])} "
+                  f"gold {x['gold_ms']} ms" + (f" rule {rec['rule_id']}" if rec["rule_id"] else ""), flush=True)
+
+    with MetaStore(settings) as store, Executor.for_bird(settings, max_rows=EVAL_LIMIT, timeout_ms=TIMEOUT_MS) as ex:
+        if args.resume and store.kind(args.resume) != MODES[args.mode]:
+            raise SystemExit(f"eval_run {args.resume} is not a {MODES[args.mode]} run")
+        if args.mode == "selfcheck-raw":
+            predictor = raw_predictor
+        elif args.mode == "selfcheck-guard":
+            predictor = guard_predictor(tables)
+        else:
+            llm, extra = pipeline_llm(settings, args, store, len(chosen))
+            config.update(extra)
+            catalogs = {db: catalog.load(db, tables[db]) for db in sorted({it.db_id for it in chosen})}
+            config["semantic_sha256"] = {db: hashlib.sha256(catalog.path_for(db).read_bytes()).hexdigest()[:16]
+                                         for db in catalogs}
+            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs)
+            config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
+                           if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
+            predictor = pipeline_predictor(pipes)
+        rid, metric = run(chosen, args.mode, ex, predictor, store, config_name=args.config or args.mode,
+                          config=config, subset_spec=spec, dataset=lock["questions"], sha=sha,
+                          resume=args.resume, progress=progress,
+                          usage=(lambda: {**llm.usage.as_dict(), "budget_usd": llm.budget_usd,
+                                          "max_calls": llm.max_calls}) if llm else None)
+        if args.compare_to and "paused" not in metric:
+            path, r = write_report(store, args.compare_to, rid)
+            print(f"paired report {path.relative_to(path.parents[3])}: new-only {len(r['new_right_base_wrong'])}, "
+                  f"base-only {len(r['new_wrong_base_right'])}, McNemar p = {r['mcnemar_exact_p']}")
+    print(f"eval_run_id {rid}")
+    if llm:
+        print("usage", json.dumps(llm.usage.as_dict()))
+    print(json.dumps({k: v for k, v in metric.items() if k not in ("definitions", "by_db")}, ensure_ascii=False,
+                     indent=1))
+    return 0
+
+
+def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def]
+    """The provider's client wrapped in the budget guard; on --resume the spend so far carries over."""
+    if args.provider == "gemini":
+        client, kind = GeminiNativeClient(settings, model=args.model), "gemini-native"
+    else:
+        client, kind = OpenAICompatClient(settings, provider=args.provider, timeout_s=300.0), "openai-compat"
+        if args.model:
+            client.model = args.model
+    if args.thinking:
+        if args.thinking not in PROVIDERS[args.provider].thinking_levels:
+            raise SystemExit(f"--thinking for {args.provider}: one of {PROVIDERS[args.provider].thinking_levels}")
+        client.thinking = args.thinking
+    prices = load_prices()
+    price = price_for(client.model, prices=prices)
+    row_read_on = next((r.get("read_on") for r in prices["models"][client.model] if r.get("read_on")), None)
+    prior = Usage()
+    if args.resume:
+        stored = store.usage(args.resume)
+        if stored:
+            prior = Usage.from_dict(stored)
+        else:   # the run stopped without writing eval_run.usage (crash): rebuild it from the stored items
+            for r in store.done(args.resume):
+                u = (r["detail"] or {}).get("llm") or {}
+                if u.get("cost_usd") is not None:
+                    prior.calls += 1
+                    prior.prompt_tokens += u.get("prompt_tokens") or 0
+                    prior.output_tokens += u.get("output_tokens") or 0
+                    prior.thoughts_tokens += u.get("thoughts_tokens") or 0
+                    prior.cached_tokens += u.get("cached_tokens") or 0
+                    prior.cost_usd += u["cost_usd"]
+                    prior.max_call_usd = max(prior.max_call_usd, u["cost_usd"])
+    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior)
+    llm.check()   # refuse to start when the carried-over spend already reaches a limit
+    extra = {"llm_client": kind, "llm_model": client.model, "thinking": client.thinking,
+             "price_per_mtok": price.as_dict(), "prices_read_on": row_read_on or prices["read_on"],
+             "budget_usd": args.budget_usd, "max_calls": llm.max_calls}
+    return llm, extra
+
+
+if __name__ == "__main__":
+    sys.exit(main())
