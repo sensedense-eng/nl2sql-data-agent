@@ -294,6 +294,26 @@
   - **开发改用 hydrogen**：在 12 月 31 日之后开发时与 3.8-flash 同价，但能避免"开发模型和正式模型不同"的问题。
 - **样本量的提醒**：smoke 只有 50 题，1 题就是 2 个百分点；按二项分布，78% 左右的 95% 置信区间宽约 ±11 个百分点。3 次取均值只能降低模型随机性带来的波动，题目抽样的误差仍在。所以配置之间小于约 5 个百分点的差别不能当作结论；**全量那一次才是对外报告的头条数字**。
 
+### 预算方案的修订建议（2026-12-07，因 D18–D20；**等你确认**，确认前不执行）
+
+上面的方案是在"全量只跑最终配置 1 次"的前提下做的。改为 holdout 做头条（D20）以后，要在同一批 450 题上对比配置 A 和最终配置，所以 **holdout 至少要跑 2 次**（A 一次、最终配置一次）。同时 smoke 变成开发集，"在 smoke 上跑 3 次取均值"不再承担对外结论，建议改为每个配置 1 次。
+
+| 阶段 | 模型 | 内容 | 次数 | 估算 |
+|---|---|---|---:|---:|
+| 已花 | hydrogen | 原生接口检查 1 题，配置 A 的 smoke 1 次 | — | $0.60 |
+| 开发 | 见下方两种情况 | 调列值提示、few-shot、自修复时用 smoke 验证 | ≤ 6 | $1.80 或 $3.90 |
+| smoke 配置（开发参考） | hydrogen | A+V、+F、D-err、D-all、schema 检索实验各 1 次（A 已有） | 5 | $3.50 |
+| holdout | hydrogen | 配置 A 450 题 1 次（`full_500_by_db` $5.949 减去 smoke 的 $0.589） | 1 | $5.36 |
+| holdout | hydrogen | 最终配置 450 题 1 次。**假设**每题费用比 A 高 25%（列值提示和 few-shot 加长输入），以 smoke 实测替换 | 1 | $6.70 |
+| 官方提示词参照（Q6） | hydrogen | smoke 1 次 | 1 | $0.60 |
+| **合计** | | | | **$18.56 或 $20.66** |
+
+- **开发用哪个模型**：
+  - **3.8-flash**：6 × $0.30 = $1.80。但 3.8-flash 目前用不了，项目的配额是 0（见 S2-18），只有你在 AI Studio 开通后才能用；而且必须在 12 月 31 日涨价前跑完。
+  - **hydrogen**：6 × 约 $0.65 = $3.90，合计 $20.66，**超出 20 美元**。可以去掉 Q6 参照（省 $0.60）和 D-all 的 smoke（省约 $0.70），合计约 $19.36。
+- **没有覆盖的部分**：中间配置（A+V、+F）不在 holdout 上跑，每一步各贡献多少只有 smoke 上的开发参考；holdout 只回答"最终配置比 A 好多少"。
+- **其他不变**：每次运行的 `--budget-usd` 仍取估算的 1.5 倍；任何一项超过估算的 1.5 倍就停下来问你；不动用 5 美元备用。
+
 ## 后续事项
 
 | # | 何时 | 内容 | 状态 |
@@ -321,3 +341,5 @@
 | S2-15 | 2026-12-07 | **Q12（你的决定）：guard 调整，这一条作 ADR**。<br>**背景**：自检 2 中 18 道 gold 被拦。<br>**放开的 3 项（共 9 题）**：<br>(1) `COLLATE` 只放行 `"C"`、`"POSIX"`、`default`。带引号的名字按原样比较；不带引号的按 PostgreSQL 规则转成小写，所以 `COLLATE C`（即 `"c"`）会被拒绝。其他名字、带 schema 前缀的名字、字符串字面量一律按 G08 security 拒绝；<br>(2) `chr()` 加入函数白名单；<br>(3) `max_joins` 原本就是策略参数，BIRD 策略设为 12，Olist 保持 8。<br>**另外**：`string_to_array()` 加入白名单，给拆分逗号文本提供不用递归的写法。注意，`unnest()` 写在 SELECT 列表中时 sqlglot 解析成 `Explode`，仍不在白名单中，可用的写法是 `= ANY(string_to_array(...))` 和 `array_to_string`。<br>**不变**：`WITH RECURSIVE`（G09）保持拒绝，不为评测放开。**在当前安全策略下，可达上限为 491/500**，被拦的是 130、156、314、321、326、327、329、330、459。<br>**验证**：<br>• 单元测试：`test_guard_collate_chr.py`；<br>• 安全集新增 `collate_chr` 类：恶意 k01–k08，良性 b65–b68；<br>• 开启 guard（eval_run `f5dfc29b`，commit `646ee4a`，工作区干净）：恶意 116/116 全部拦下（新增 8 条全由 AST 层拦下），良性误拦 0/68；<br>• 关闭 guard（`2afa4205`）：原有 108 条恶意用例的结果与上一次全量运行 `7998068a` 完全相同，仍拦下 65 条；新增 8 条中，数据库层单独拦下 2 条（k05、k06）；<br>• Olist 金标题 gold 重放（`test_golden_runner`）：全部通过，EX 满分；<br>• 自检 2 重跑（`7604fcba`，commit `646ee4a`）：**491/500**，被拦的只剩 9 道 G09；放行的题结果与原 gold 全部相同。<br>**过程中的一处更正**：第一次开启 guard 的运行（`c62dd017`）中良性 b68 被判误拦。原因在用例本身：不带引号的 `COLLATE default` 是保留字，PostgreSQL 报语法错误，guard 其实放行了。用例改为 `"default"` 后重跑通过 | 你在 Q12 中的决定；guard 规则改动有 ADR、正反用例和三方面回归 |
 | S2-16 | 2026-12-07 | **Q7（你的决定）**：Gemini Key 总预算 25 美元。<br>**计费**：运行器加了美元上限（`--budget-usd`）和调用次数上限（`--max-calls`）。每次调用前检查"已花费 + 单次最高费用"是否超过上限；超过就停止，写入断点，可以续跑，费用累计。<br>**原生接口**：BIRD 的 pipeline 改走原生 `generateContent`，读取 `thoughtsTokenCount` 和 `cachedContentTokenCount`。<br>**单价**：放在 `config/llm_prices.yaml`，2026-12-07 读取。官方页面的地址重定向到 aistudio.google.com/docs/pricing，两个模型的价格块在浏览器中又逐字核对了一遍。<br>**结果**：配置 A 的 smoke 实测见“配置 A smoke 实测”一节 | 你的决定；花费以每次调用的实测 usage 为准 |
 | S2-17 | 2026-12-07 | **暂不使用 DeepSeek API**（你的决定）：评测全部用 Gemini，DeepSeek 校准（F2-1）暂缓、待定，现在不做准备 | 你的决定 |
+| S2-18 | 2026-12-07 | **3.8-flash 的开发基线没跑成：项目配额为 0**。<br>**现象**：`--model gemini-3.8-flash` 的 smoke（eval_run `cbe4ab25-1936-4daf-863b-dc709e8ac876`）每次调用都返回 HTTP 429 RESOURCE_EXHAUSTED。用 1 次直接调用查看完整错误，配额项是 `generate_content_paid_tier_3_requests` 和 `generate_content_paid_tier_3_input_token_count`，**limit 都是 0**，model 为 gemini-3.8-flash，quotaId 为 `GenerateRequestsPerMinutePerProjectPerModel-PaidTier3`。同一项目的 hydrogen 当天正常。<br>**处理**：跑到第 27 题时手动停止，**花费 $0**。这一轮作废，不用于任何报告或比较。<br>**代码改动**：<br>• 重试后仍是 429 时，抛出 `QuotaExhausted`，运行器把本轮暂停并写入断点（与预算超限相同），不再把每一题都记成 `llm_error`；<br>• 错误信息里保留 quotaId 和 limit，原来截断到前 300 个字符，看不到配额项。<br>**下一步**：等你在 AI Studio 开通 3.8-flash 的配额，或者决定开发改用 hydrogen | 实测错误；不自动重试，等你决定 |
+| S2-19 | 2026-12-07 | **你的决定**：<br>(1) 第 3 阶段配置改为 A → A+V → +F → +R（D-err、D-all 分开），schema 检索作为单独的省费用实验（design D18，§3.4 和 §4 已改）；<br>(2) 防过拟合原则（design D19）：只做通用机制，不针对具体题目或取值；<br>(3) 全量报告分为 smoke 50（开发集）和 holdout 450，头条取 holdout（design D20）。<br>因此预算方案需要修订，修订建议见"预算方案的修订建议"一节，等你确认 | 你的决定 |
