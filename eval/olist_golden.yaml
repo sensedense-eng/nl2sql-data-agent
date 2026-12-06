@@ -1,6 +1,7 @@
 # Olist golden questions -- SIGNED (D11).
 # Each item was checked by the owner: gold_sql executed, result reviewed, trap and role items' gold SQL read.
 # Signed 2026-12-06 by sensedense-eng (20 items). Changing an item means re-signing it.
+# 2026-12-06: trap_geo_zip_fanout question now states the 4-decimal rounding (L36); re-signed the same day.
 # naive_sql documents the expected wrong answer for trap items; it is never used as gold.
 # role is the account the item is asked and scored as: gold_sql and the prediction both run as that account
 # (RLS applies). Every item must name it; a role item (题面写"只看我有权限看到的订单") must name a regional role.
@@ -9,7 +10,7 @@
 items:
   - id: trap_geo_zip_fanout
     trap: geolocation zip prefix is not unique; joining it directly multiplies rows
-    question: 按客户所在州统计订单数，并给出各州订单收货地的平均纬度和平均经度。口径：先将 geolocation 按邮编前缀聚合为一个点（取平均坐标），再按客户邮编前缀关联到订单，平均坐标按订单加权；没有坐标的订单计入订单数但不参与平均。按订单数从高到低排列，订单数相同时按州代码升序。
+    question: 按客户所在州统计订单数，并给出各州订单收货地的平均纬度和平均经度。口径：先将 geolocation 按邮编前缀聚合为一个点（取平均坐标），再按客户邮编前缀关联到订单，平均坐标按订单加权；没有坐标的订单计入订单数但不参与平均；平均纬度、平均经度保留 4 位小数。按订单数从高到低排列，订单数相同时按州代码升序。
     role: agent_hq
     gold_sql: |
       WITH geo AS (
