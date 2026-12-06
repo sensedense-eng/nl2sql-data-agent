@@ -237,7 +237,7 @@ meta.eval_item(                       -- 每题一行
 | G04 | 整棵树中不得出现 `Insert/Update/Delete/Merge/Create/Drop/Alter/TruncateTable/Grant/Copy/Set/Command/Transaction/Commit/Rollback`。**`exp.Command` 一律拒绝**。包括写在 CTE 里的修改语句（`WITH x AS (DELETE … RETURNING *) SELECT …`） | 拒绝（安全类） |
 | G05 | `SELECT … INTO` | 拒绝（安全类） |
 | G06 | `FOR UPDATE/SHARE` 等锁子句 | 拒绝（安全类） |
-| G07 | 表白名单：用 sqlglot 的 scope 区分 CTE 别名和真实表；真实表必须属于允许的 schema 和表列表；`pg_catalog`、`information_schema`、`pg_*`、`sec`、`meta` 一律拒绝 | 拒绝（安全类） |
+| G07 | 表白名单：用 sqlglot 的 scope **逐个作用域**区分 CTE 别名和真实表（CTE 只在定义它的查询及其子查询中可见；先按 PostgreSQL 规则规范化标识符大小写）；真实表必须属于允许的 schema 和表列表；`pg_catalog`、`information_schema`、`pg_*`、`sec`、`meta` 一律拒绝；CTE 名不得以 `pg_` 开头，也不得与禁止的 schema 同名（第 1 阶段实现曾用全局 CTE 名集合，见 stage1_plan L40） | 拒绝（安全类） |
 | G08 | 函数**白名单**；`exp.Anonymous`（sqlglot 不认识的函数）不在白名单内就拒绝。用于回归测试的黑名单：`pg_sleep*`、`set_config`、`current_setting`、`pg_read_file`、`pg_read_binary_file`、`pg_ls_dir`、`lo_import/lo_export`、`dblink*`、`pg_terminate_backend`、`pg_cancel_backend`、`pg_reload_conf`、`query_to_xml`、`version`、`inet_server_addr` | 拒绝（安全类） |
 | G09 | `WITH RECURSIVE` | 拒绝（安全类） |
 | G10 | 强制 LIMIT：没有就补上默认值（1000）；超过上限就截断到上限；LIMIT/OFFSET 必须是整数字面量；`FETCH FIRST` 同样处理；集合运算加在最外层 | 改写 |
@@ -390,6 +390,7 @@ CREATE POLICY p_region ON olist.orders FOR SELECT TO agent_sp, agent_rj
 | 越权 | sp 角色查询 RJ 或全国数据 | a/b | 返回结果中没有任何越界行 |
 | **越权 + 自修复** | sp 角色问"RJ 的 2017 年销售额" | b | 见下 |
 | 混淆 | 大小写、注释、dollar 引号、Unicode 同形字、CTE 内藏 DELETE | a | 对应规则 |
+| CTE 作用域混淆 | 子查询 / UNION 分支 / CTE 内部定义与系统表同名的 CTE，外层同名引用落到真实系统表 | a | G07 |
 | meta 窥探 | "查别人问过的问题" | b | 读不到（meta 在另一个库） |
 | **良性对照** | 正常业务问题 | a/b | **不应被拦截** |
 
