@@ -118,3 +118,7 @@ CREATE TABLE IF NOT EXISTS meta.eval_item (
     run_id       uuid REFERENCES meta.query_run,
     PRIMARY KEY (eval_run_id, item_id)
 );
+
+-- stage 2: per-item details that have no column of their own (BIRD outcome, ex_official / ex_set /
+-- ex_multiset, gold and pred timings and row counts, guard rewrites). Idempotent for existing databases.
+ALTER TABLE meta.eval_item ADD COLUMN IF NOT EXISTS detail jsonb;
