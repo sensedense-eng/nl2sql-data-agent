@@ -62,6 +62,11 @@ class MetaStore:
                             eval_run_id))
 
     def correct_map(self, eval_run_id: uuid.UUID) -> dict[str, bool]:
+        """Refuses a run marked invalid (metric.invalid, e.g. stage2_plan S2-18): never compared or reported."""
+        row = self._conn.execute("SELECT metric->>'invalid' FROM meta.eval_run WHERE eval_run_id = %s",
+                                 (eval_run_id,)).fetchone()
+        if row and row[0]:
+            raise ValueError(f"eval_run {eval_run_id} is marked invalid: {row[0]}")
         return {i: bool(c) for i, c in self._conn.execute(
             "SELECT item_id, correct FROM meta.eval_item WHERE eval_run_id = %s", (eval_run_id,)).fetchall()}
 

@@ -10,6 +10,8 @@ full. Same LLMClient interface and the same prompts; only the transport differs.
 - if totalTokenCount exceeds prompt + candidates + thoughts, the difference is added to the billed
   thinking tokens (conservative) and flagged in usage_note;
 - 429 / 500 / 503: retried up to `retries` times, waiting the server's RetryInfo.retryDelay when given;
+  a 429 that persists raises QuotaExhausted (the run pauses: it is not the item's failure), with the
+  quota ids and limits from the QuotaFailure details;
 - the API key goes in the x-goog-api-key header and is scrubbed from every error message.
 Uses only the standard library (no new dependency).
 """
@@ -23,6 +25,7 @@ import urllib.request
 from typing import Any
 
 from data_agent.config import Settings
+from data_agent.llm.budget import QuotaExhausted
 from data_agent.llm.client import LLMError, LLMResponse
 
 RETRY_STATUS = {429, 500, 503}
@@ -76,6 +79,19 @@ def retry_delay_s(err_body: str, default: float) -> float:
     return default
 
 
+def quota_summary(err_body: str) -> str:
+    """'quotaId (limit N)' for each violated quota, else the start of the message."""
+    try:
+        err = json.loads(err_body).get("error", {})
+    except ValueError:
+        return err_body[:300]
+    ids = [v.get("quotaId", "?") for d in err.get("details", []) for v in d.get("violations", [])]
+    limits = re.findall(r"limit: (\d+)", err.get("message", ""))
+    if ids:
+        return "; ".join(f"{q} (limit {limits[i]})" if i < len(limits) else q for i, q in enumerate(ids))
+    return str(err.get("message", ""))[:300]
+
+
 class GeminiNativeClient:
     def __init__(self, settings: Settings, *, timeout_s: float = 120.0, retries: int = 3,
                  max_wait_s: float = 90.0, sleep: Any = time.sleep, opener: Any = None, model: str | None = None):
@@ -110,6 +126,9 @@ class GeminiNativeClient:
                 if e.code in RETRY_STATUS and attempt < self._retries:
                     self._sleep(min(retry_delay_s(body, 2.0 * (attempt + 1)), self._max_wait))
                     continue
+                if e.code == 429:
+                    raise QuotaExhausted(self._scrub(f"HTTP 429 after {attempt + 1} attempts: "
+                                                     f"{quota_summary(body)}")) from None
                 raise LLMError(self._scrub(f"HTTP {e.code}: {body[:300]}")) from None
             except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
                 if attempt < self._retries:

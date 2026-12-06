@@ -24,8 +24,17 @@ from data_agent.llm.client import LLMClient, LLMResponse
 PRICES_PATH = PROJECT_ROOT / "config" / "llm_prices.yaml"
 
 
-class BudgetExceeded(Exception):
+class RunPaused(Exception):
+    """Stops an evaluation run before the current item (the runner stores a checkpoint). Not an LLMError,
+    so the pipeline does not turn it into a per-item failure."""
+
+
+class BudgetExceeded(RunPaused):
     pass
+
+
+class QuotaExhausted(RunPaused):
+    """The provider kept answering 429 RESOURCE_EXHAUSTED after the retries (stage2_plan T8 c)."""
 
 
 @dataclass(frozen=True)

@@ -248,7 +248,7 @@ def run(items: Sequence[BirdItem], mode: str, ex: Runner, predictor: Predictor, 
     """usage: returns the LLM spend so far (stored in eval_run.usage). A BudgetExceeded from the
     predictor stops the run before that item is scored: the stored items are the checkpoint, the metric
     gets a "paused" entry, and --resume continues."""
-    from data_agent.llm.budget import BudgetExceeded
+    from data_agent.llm.budget import RunPaused
 
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
@@ -264,7 +264,7 @@ def run(items: Sequence[BirdItem], mode: str, ex: Runner, predictor: Predictor, 
     for k, it in enumerate(todo, 1):
         try:
             rec = evaluate(it, ex, predictor, eval_run_id)
-        except BudgetExceeded as e:
+        except RunPaused as e:      # budget, call limit or provider quota
             paused = str(e)
             break
         store.write(eval_run_id, rec)

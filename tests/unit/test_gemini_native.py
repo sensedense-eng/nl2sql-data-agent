@@ -96,3 +96,18 @@ def test_error_message_scrubs_key(settings):
     with pytest.raises(LLMError) as e:
         c.complete([{"role": "user", "content": "q"}])
     assert FAKE_KEY not in str(e.value) and "***" in str(e.value)
+
+
+def test_persistent_429_pauses_the_run(settings):
+    from data_agent.llm.budget import QuotaExhausted
+    body = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                      "message": "* Quota exceeded for metric: x, limit: 0, model: m",
+                      "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                                   "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-PaidTier3"}]},
+                                  {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "46s"}]}}
+    waits = []
+    http = FakeHTTP([http_error(429, body) for _ in range(4)])
+    c = GeminiNativeClient(settings, opener=http, sleep=waits.append, retries=3)
+    with pytest.raises(QuotaExhausted, match=r"PaidTier3 \(limit 0\)"):
+        c.complete([{"role": "user", "content": "q"}])
+    assert waits == [46.0, 46.0, 46.0] and len(http.requests) == 4

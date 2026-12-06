@@ -143,3 +143,14 @@ def test_budget_stop_pauses_and_resume_continues():
     assert len(store.runs[rid]["items"]) == 1 and store.runs[rid]["usage"] == {"cost_usd": 0.3}
     _, m2, _, _ = go("pipeline", raw_predictor, store=store, items=ITEMS[:3], resume=rid)
     assert "paused" not in m2 and m2["n"] == 3
+
+
+def test_quota_exhausted_pauses_instead_of_failing_items():
+    from data_agent.llm.budget import QuotaExhausted
+
+    def pred(item, ex, rid):
+        raise QuotaExhausted("HTTP 429 after 4 attempts")
+    store = MemoryStore()
+    rid, m, _, _ = go("pipeline", pred, store=store, items=ITEMS[:3])
+    assert m["paused"]["reason"].startswith("HTTP 429") and m["paused"]["done"] == 0
+    assert store.runs[rid]["items"] == []
