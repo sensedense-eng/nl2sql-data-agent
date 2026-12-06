@@ -24,6 +24,7 @@ import uuid
 
 from data_agent.bird.data import load_items, tables_by_db
 from data_agent.bird import catalog
+from data_agent.bird.compare import write_report
 from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
                                    run)
 from data_agent.llm.budget import BudgetedLLM, Usage, load_prices, price_for
@@ -66,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-calls", type=int, help="pipeline: call limit for the whole eval_run "
                                                    "(default: number of items)")
     ap.add_argument("--model", help="pipeline: Gemini model id (default GEMINI_MODEL)")
+    ap.add_argument("--compare-to", type=uuid.UUID, help="base eval_run_id: write a paired comparison report "
+                                                          "(eval/bird/reports/) when the run completes")
     args = ap.parse_args(argv)
     if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
         raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
@@ -112,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
                           resume=args.resume, progress=progress,
                           usage=(lambda: {**llm.usage.as_dict(), "budget_usd": llm.budget_usd,
                                           "max_calls": llm.max_calls}) if llm else None)
+        if args.compare_to and "paused" not in metric:
+            path, r = write_report(store, args.compare_to, rid)
+            print(f"paired report {path.relative_to(path.parents[3])}: new-only {len(r['new_right_base_wrong'])}, "
+                  f"base-only {len(r['new_wrong_base_right'])}, McNemar p = {r['mcnemar_exact_p']}")
     print(f"eval_run_id {rid}")
     if llm:
         print("usage", json.dumps(llm.usage.as_dict()))

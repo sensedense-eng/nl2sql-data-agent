@@ -61,6 +61,18 @@ class MetaStore:
                            (metric["correct"], Jsonb(metric), Jsonb(usage) if usage is not None else None,
                             eval_run_id))
 
+    def correct_map(self, eval_run_id: uuid.UUID) -> dict[str, bool]:
+        return {i: bool(c) for i, c in self._conn.execute(
+            "SELECT item_id, correct FROM meta.eval_item WHERE eval_run_id = %s", (eval_run_id,)).fetchall()}
+
+    def label(self, eval_run_id: uuid.UUID) -> str:
+        row = self._conn.execute("SELECT config_name, config->>'llm_model', config->>'thinking' FROM meta.eval_run "
+                                 "WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no eval_run {eval_run_id}")
+        name, model, thinking = row
+        return " ".join(x for x in (name, model, thinking) if x) + f" [{str(eval_run_id)[:8]}]"
+
     def usage(self, eval_run_id: uuid.UUID) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT usage FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
         return row[0] if row else None
