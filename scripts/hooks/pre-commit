@@ -1,0 +1,34 @@
+#!/bin/sh
+# Git pre-commit hook: scan the staging area for secrets and forbidden files; block the commit on
+# any finding. Installed with `python scripts/install_hooks.py` (sets core.hooksPath=scripts/hooks).
+# Fails closed: if no Python interpreter or no scanner is found, the commit is refused.
+# Bypassing with `git commit --no-verify` is not allowed in this project.
+
+hook_dir=$(cd "$(dirname "$0")" && pwd)
+scanner="$hook_dir/../scan_secrets.py"
+venv="$hook_dir/../../.venv"
+
+if [ -x "$venv/Scripts/python.exe" ]; then
+    py="$venv/Scripts/python.exe"
+elif [ -x "$venv/bin/python" ]; then
+    py="$venv/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+    py=python3
+elif command -v python >/dev/null 2>&1; then
+    py=python
+else
+    echo "pre-commit: no Python interpreter found; commit refused" >&2
+    exit 1
+fi
+if [ ! -f "$scanner" ]; then
+    echo "pre-commit: $scanner not found; commit refused" >&2
+    exit 1
+fi
+
+"$py" "$scanner"
+status=$?
+if [ $status -ne 0 ]; then
+    echo "pre-commit: secret scan failed (exit $status); commit refused" >&2
+    exit 1
+fi
+exit 0
