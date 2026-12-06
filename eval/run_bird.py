@@ -74,12 +74,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="pipeline: model id (default <PROVIDER>_MODEL)")
     ap.add_argument("--prompt", default="ours", choices=("ours", "official"),
                     help="pipeline: bird-gen-v1 (ours) or the official baseline template (Q6)")
+    ap.add_argument("--value-hints", action="store_true",
+                    help="pipeline: configuration A+V, column value hints from data/bird/values/ (stage 3)")
     ap.add_argument("--offpeak-only", action="store_true",
                     help="pipeline: pause before any call in a peak-price window (DeepSeek); resume later")
     ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
     ap.add_argument("--compare-to", type=uuid.UUID, help="base eval_run_id: write a paired comparison report "
                                                           "(eval/bird/reports/) when the run completes")
     args = ap.parse_args(argv)
+    if args.value_hints and (args.mode != "pipeline" or args.prompt == "official"):
+        raise SystemExit("--value-hints needs --mode pipeline with --prompt ours (the official template is fixed)")
     if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
         raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
 
@@ -128,7 +132,18 @@ def main(argv: list[str] | None = None) -> int:
             catalogs = {db: catalog.load(db, tables[db]) for db in sorted({it.db_id for it in chosen})}
             config["semantic_sha256"] = {db: hashlib.sha256(catalog.path_for(db).read_bytes()).hexdigest()[:16]
                                          for db in catalogs}
-            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for)
+            hints_for = None
+            if args.value_hints:
+                from data_agent.bird import value_index
+                hints = {db: value_index.load_hints(db, catalogs[db], lock) for db in catalogs}
+                hints_for = hints.__getitem__
+                config["value_hints"] = {"version": next(iter(hints.values())).config()["version"],
+                                         "params": next(iter(hints.values())).params,
+                                         "index_sha256": {db: h.index.header["file_sha256"][:16]
+                                                          for db, h in hints.items()}}
+            # A runs carry no "value_hints" key, as before stage 3, so their --resume still matches
+            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for,
+                                   hints_for)
             config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
                            if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
             predictor = pipeline_predictor(pipes)
@@ -153,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only")
+RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only",
+               "value_hints")
 
 
 def resume_mismatch(stored: dict, now: dict) -> dict:

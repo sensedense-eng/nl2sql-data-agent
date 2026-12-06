@@ -20,6 +20,7 @@ from data_agent.schema.catalog import Catalog, build_catalog
 from data_agent.sql import generator
 from data_agent.sql.guard import SECURITY, GuardPolicy, GuardResult, check
 from data_agent.trace.recorder import MAX_ROWS_IN_TRACE, RunTrace, TraceRecorder
+from data_agent.values.index import ValueHints
 
 # status values written to query_run.status
 OK, EMPTY, REJECTED, ERROR, TIMEOUT, CANNOT_ANSWER, LLM_ERROR = (
@@ -63,7 +64,7 @@ class Pipeline:
     def __init__(self, settings: Settings, catalog: Catalog, *, llm: LLMClient | None = None,
                  recorder: TraceRecorder | None = None, source: str = "cli",
                  policy: GuardPolicy | None = None, executor: Executor | None = None,
-                 prompts: generator.PromptSet = generator.OLIST):
+                 prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -75,6 +76,7 @@ class Pipeline:
         self._executors: dict[str, Executor] = {}
         self._fixed_executor = executor      # not closed by close(): the caller owns it
         self.prompts = prompts
+        self.value_hints = value_hints   # configuration A+V; None = configuration A
         self._schema_text = catalog.render()
 
     def close(self) -> None:
@@ -105,6 +107,7 @@ class Pipeline:
                 "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
                 "thinking": getattr(self.llm, "thinking", None),
                 "temperature": getattr(self.llm, "temperature", None), "retrieval": False, "fewshot": False,
+                "value_hints": self.value_hints.config() if self.value_hints else False,
                 "repair_on_error": False, "repair_on_empty": False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
@@ -121,9 +124,17 @@ class Pipeline:
         run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot(),
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
+        hints = ""
+        if self.value_hints is not None:
+            t = time.perf_counter()
+            h = self.value_hints.hint(question, evidence)
+            hints = h.block
+            # every matched column with its values, shown or not: for "hinted but unused" and
+            # "should have been hinted" analysis
+            run.step("value_hints", input={"candidates": h.candidates}, output=h.trace(), duration_ms=_ms(t))
         t0 = time.perf_counter()
         try:
-            gen = generator.generate(self.llm, question, self._schema_text, evidence=evidence,
+            gen = generator.generate(self.llm, question, self._schema_text, evidence=evidence, hints=hints,
                                      prompts=self.prompts)
         except LLMError as e:
             run.step("generate", input={"question": question, "evidence": evidence or None}, error=str(e),

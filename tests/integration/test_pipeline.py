@@ -145,3 +145,23 @@ def test_reasoning_inside_completion_is_not_counted_twice(settings, catalog):
     with Pipeline(settings, catalog, llm=llm, recorder=TraceRecorder(settings), source="test") as p:
         r = p.ask("一共有多少订单？", "hq")
     assert (r.prompt_tokens, r.completion_tokens, r.reasoning_tokens) == (100, 10, 50)
+
+
+def test_value_hints_step_is_traced_and_block_reaches_prompt(settings, catalog):
+    """A+V: the matched columns and values are recorded in a value_hints trace step (stage 3, T2)."""
+    from data_agent.values.index import FORMAT, ColumnValues, ValueHints, ValueIndex
+    ix = ValueIndex({"format": FORMAT, "db": "olist"}, [ColumnValues("sellers", "seller_city", ["Zzqx Town"], [3])])
+    llm = FakeLLM(replies=["```sql\nSELECT count(*) FROM olist.sellers\n```"])
+    with Pipeline(settings, catalog, llm=llm, recorder=TraceRecorder(settings), source="test",
+                  value_hints=ValueHints(ix)) as p:
+        r = p.ask("zzqx town 有多少卖家？", "hq")
+    assert r.status == "ok" and r.trace_error is None
+    assert "- sellers.seller_city: 'Zzqx Town' (3 rows)" in llm.calls[0][1]["content"]
+    run, steps, _ = trace_of(r.run_id)
+    assert steps[:2] == ["value_hints", "generate"]
+    with connect("meta_rw", dbname="agent_meta") as conn:
+        out = conn.execute("SELECT output FROM meta.trace_step WHERE run_id = %s AND step_type = 'value_hints'",
+                           (r.run_id,)).fetchone()[0]
+        cfg = conn.execute("SELECT config->'value_hints' FROM meta.query_run WHERE run_id = %s", (r.run_id,)).fetchone()[0]
+    assert out["n_columns_shown"] == 1 and out["columns"][0]["values"][0]["value"] == "Zzqx Town"
+    assert cfg["version"] == "values-v1"

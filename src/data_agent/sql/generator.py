@@ -57,15 +57,19 @@ def _prompt(name: str) -> str:
     return resources.files("data_agent.llm.prompts").joinpath(name).read_text(encoding="utf-8")
 
 
-def build_messages(question: str, schema_text: str, *, evidence: str = "",
+def build_messages(question: str, schema_text: str, *, evidence: str = "", hints: str = "",
                    prompts: PromptSet = OLIST) -> list[dict[str, str]]:
-    """Substitution is single-pass (string.Template), so `$` text inside the question, evidence or schema
-    is never expanded again."""
+    """Substitution is single-pass (string.Template), so `$` text inside the question, evidence, schema or
+    value hints is never expanded again. hints: the column value block (values.index, configuration A+V);
+    empty leaves the prompt byte-identical to configuration A."""
     if prompts.builder is not None:
+        if hints:
+            raise ValueError(f"prompt set {prompts.version} builds its own messages: value hints not supported")
         return prompts.builder(question, schema_text, evidence)
     block = Template(EVIDENCE_BLOCK).safe_substitute(evidence=evidence.strip()) if evidence.strip() else ""
     user = Template(_prompt(prompts.user)).safe_substitute(schema=schema_text, question=question,
-                                                           evidence_block=block)
+                                                           evidence_block=block,
+                                                           hints_block=hints + "\n\n" if hints else "")
     return [{"role": "system", "content": _prompt(prompts.system)},
             {"role": "user", "content": user}]
 
@@ -91,8 +95,8 @@ def extract_sql(text: str, *, last: bool = False) -> Extraction:
     return Extraction(None, "no_sql", text.strip()[:200])
 
 
-def generate(llm: LLMClient, question: str, schema_text: str, *, evidence: str = "",
+def generate(llm: LLMClient, question: str, schema_text: str, *, evidence: str = "", hints: str = "",
              prompts: PromptSet = OLIST) -> Generation:
-    messages = build_messages(question, schema_text, evidence=evidence, prompts=prompts)
+    messages = build_messages(question, schema_text, evidence=evidence, hints=hints, prompts=prompts)
     resp = llm.complete(messages)  # temperature: per provider (config.PROVIDERS)
     return Generation(extract_sql(resp.text, last=prompts.last_sql_block), resp, messages)
