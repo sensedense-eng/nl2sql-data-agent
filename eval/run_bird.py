@@ -27,7 +27,7 @@ import uuid
 
 from data_agent.bird.data import load_items, tables_by_db
 from data_agent.bird import catalog
-from data_agent.bird.compare import write_report
+from data_agent.bird.compare import GuardMismatch, write_report
 from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
                                    run)
 from data_agent.llm.budget import BudgetedLLM, RunPaused, Usage, load_prices, price_for
@@ -157,7 +157,10 @@ def main(argv: list[str] | None = None) -> int:
                           usage=(lambda: {**llm.usage.as_dict(), "budget_usd": llm.budget_usd,
                                           "max_calls": llm.max_calls}) if llm else None)
         if args.compare_to and "paused" not in metric:
-            path, r = write_report(store, args.compare_to, rid)
+            try:
+                path, r = write_report(store, args.compare_to, rid)
+            except GuardMismatch as e:   # the run itself is stored; only the comparison is refused
+                raise SystemExit(f"eval_run {rid} stored, but not compared with {args.compare_to}: {e}") from None
             print(f"paired report {path.relative_to(path.parents[3])}: new-only {len(r['new_right_base_wrong'])}, "
                   f"base-only {len(r['new_wrong_base_right'])}, McNemar p = {r['mcnemar_exact_p']}")
     print(f"eval_run_id {rid}")

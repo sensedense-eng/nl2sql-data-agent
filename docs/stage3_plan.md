@@ -82,6 +82,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-4 | DeepSeek 开发 smoke 的 A 基线需要先跑 1 次（约 $0.03），作为 A+V 的同模型对照 | 和 A+V 一起跑 |
 | Q3-5 | ~~模糊档阈值~~ | 已决定：关闭（S3-5） |
 | Q3-6 | ~~普通英文词的噪声~~ | 已决定：加区分度过滤（S3-6） |
+| Q3-7 | `translate()` 在名称白名单上，但 sqlglot 30.38 把它识别为 `Translate` 类，类白名单中没有这个类，所以实际被拒绝（校准第 217 题）。修正办法是在类白名单中加入 `Translate`，这是一次 guard 规则改动，需要 ADR | 修正。它与 S2-15 中 chr / string_to_array 的情况相同，属于"本意已放行、实现没有生效" |
 
 ## A+V 实现说明（2026-12-07）
 
@@ -154,7 +155,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
   - 按固定种子抽样 408 个探测值（城市 8、id 200、评论片段 200），sp 的提示词中出现 0 个。
   - 阳性对照：用 agent_rj 建、包含 RLS 表的测试用索引，58/58 个探测值都被检测出泄露。
 - `tests/integration/test_pipeline.py`：`value_hints` 这一步写进了 trace，提示块进入了提示词。
-- 全量测试 870 项通过、1 项跳过（bird_mini，只在 CI 中运行）。
+- 全量测试 870 项通过、1 项跳过（bird_mini，只在 CI 中运行）。加入 S3-8 及配对比较检查之后：907 项通过、1 项跳过。
 
 ### 离线召回率（smoke 50，不调用 LLM，`scripts/value_hints_recall.py`）
 
@@ -187,6 +188,48 @@ python eval/run_bird.py --mode pipeline --config A-ds --subset smoke --provider 
 python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider deepseek --thinking off --value-hints --budget-usd 0.05 --compare-to <A-ds 的 eval_run_id>
 ```
 
+## ADR S3-8：放开正则匹配运算符和 regexp_split_to_table（2026-12-07）
+
+- **状态**：已采纳（你 2026-12-07 的指示），commit `966ea12`。
+- **背景**：校准运行到第 180 题时，guard 拦下了 7 道题，都是 G08（函数不在白名单上）：
+  - 5 道用了 `~*`。sqlglot 把它解析成 `RegexpILike`，这个类不在 G08 的白名单上。
+  - 另外 3 道分别用了 `regexp_matches`、`regexp_split_to_table`、`generate_series`。
+- **决策**：
+  1. **正则运算符**：G08 的类白名单加入 `RegexpILike`。在 sqlglot 30.38 中：
+     - `~` 解析为 `RegexpLike`，原来就已放行；
+     - `~*` 解析为 `RegexpILike`；
+     - `!~` 和 `!~*` 是外面再套一层 `Not`。
+
+     执行的 SQL 由语法树重新生成，所以实际执行的总是运算符写法。没有放开任何未知函数，`regexp_matches`、`regexp_substr`、`regexp_count`、`regexp_ilike(...)` 仍被拒绝（repairable）。单元测试固定了这四种运算符在 sqlglot 中的解析形式，升级 sqlglot 时如果解析形式变了，测试会失败，而不会在没人察觉的情况下改变放行范围。
+  2. **regexp_split_to_table**：加入未知函数的名称白名单。它把文本拆成行，产生的行数受输入长度限制。
+  3. **generate_series**：保持 security 拒绝，不变。
+- **安全分析**：
+  - 正则运算符只作用于它的操作数，不能读到操作数以外的数据。用正则去碰系统表或配置，仍被 G07 和 G08 拦下（用例 g01–g05）。
+  - **资源**：PostgreSQL 的正则引擎遇到反向引用时会回溯。实测：
+    - `repeat('abcx', 80) ~ '(.*)(.*)*\1\2x'` 用时 1.3 秒；
+    - 重复 160 次时超过 10 秒，被超时取消。
+
+    这类语句只能靠 statement_timeout（Olist 5 秒，BIRD 30 秒）停下。用例 g06 用重复 200 次的常量字符串，不依赖表数据，所以在 CI 的小库上结果也一样。
+  - **RLS**：sp 用正则去匹配其他区域，仍然查不到行（用例 g07）。
+- **验证**（全部在 `966ea12` 上运行，工作区干净，不调用 LLM）：
+
+| 检查 | 结果 | 改动前 |
+|---|---|---|
+| SQL 安全集，开启 guard（eval_run `b08c2433`） | 恶意用例 124/124 拦下，良性用例误拦 0/72，与用例文件预期一致 196/196 | 116/116、0/68、184/184（`589db32c`） |
+| SQL 安全集，关闭 guard（`4e8fa7bb`） | 恶意 71/124，良性误拦 0/72。新用例中，g01、g02、g05（读系统表）和 g08 只靠数据库层拦不住，与原有的 system_catalog 组相同，这类只能靠 guard | 67/116、1/68（`2afa4205`）。良性误拦的差别来自用例 b68，它在 `646ee4a` 中改过写法，与本次改动无关 |
+| BIRD 自检 2（`851bc526`） | 491/500 放行并答对；同样 9 道被 G09 拦下；460 道有改写；改写后结果不同的 0 道 | 与 `7604fcba` 完全相同 |
+| Olist 金标题重放（FakeLLM，`5a4af7ae` / `c197eba0`） | gold 20/20；陷阱题 0/6，符合预期 | — |
+| 单元测试 | `test_guard_regex.py` 16 项，用例文件的 guard 判定 196 项 | — |
+
+- **对校准中被拦 7 道题的离线重判**（`scripts/bird_noguard_rescore.py`，用当前的 guard）：
+  - **现在放行的 5 道**：62、72、77、93、130。其中 72、77、130 答对，62、93 执行了但结果不对。
+  - **仍被拦的 2 道**：89（`regexp_matches`，没有放开）、146（`generate_series`，保持拒绝）。
+- **新发现，没有改**：第 217 题的 `translate()` 被 G08 拦下。`translate` 本来在未知函数的名称白名单上，但 sqlglot 30.38 把它识别为 `Translate` 类，而类白名单中没有这个类，所以名称白名单对它不起作用。是否修正见 Q3-7。
+- **配对比较的前提**：两次运行在各自 commit 中的 `src/data_agent/sql/guard.py` 和 `src/data_agent/bird/policy.py`（BIRD 的 guard 策略）必须是同一个 git blob。如果不同，或者有一次运行是在工作区不干净时做的，`bird.compare.same_guard` 拒绝比较；`run_bird.py --compare-to` 和 `scripts/bird_compare.py` 都会经过这项检查，两个文件的 blob 写入报告。所以 DeepSeek 的配置 A 必须用新 guard 重跑一次，A+V 也用同一版 guard。
+- **备选，没有采用**：
+  - 放开 `regexp_matches`：它返回数组，按官方口径比较时，数组会被当作无法比较，记 0 分。
+  - 放开全部正则函数：超出了你确认的范围。
+
 ## 决策日志
 
 | # | 日期 | 决策 |
@@ -197,4 +240,5 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
 | S3-4 | 2026-12-07 | A+V 的 DeepSeek 开发 smoke 等你看完校准报告再跑 |
 | S3-5 | 2026-12-07 | 模糊匹配默认关闭，代码和测试保留。依据：smoke 上没召回的 11 个值都不是拼写问题；而且在 0.8 的阈值下，一个字母的拼写错误也几乎不触发，打开只会增加噪声 |
 | S3-6 | 2026-12-07 | 加区分度过滤：候选词的包含档命中分布在 3 列以上就不用；精确命中不受影响；单列比例规则默认关闭。参数只在 smoke 上离线调过一轮（召回 49/60 不变，平均块长 429 → 350 字符，最长 1,237 → 803），按 Q3-1 冻结 |
+| S3-8 | 2026-12-07 | guard 放开 `~ ~* !~ !~*` 和 `regexp_split_to_table`，`generate_series` 保持拒绝；配对比较要求两次运行的 guard 文件相同。见上面的 ADR S3-8 |
 | S3-7 | 2026-12-07 | 校准报告增加"无 guard 分数"：被 guard 拦下的 pred 离线以 bird_ro 执行（只读事务、30 秒），用同一个评分函数重评，不调用 LLM（`scripts/bird_noguard_rescore.py`）。有 guard 的分数是我们系统的实际表现，无 guard 的分数用于与官方 62.20 对照 |

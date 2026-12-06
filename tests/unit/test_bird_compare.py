@@ -29,3 +29,76 @@ def test_paired():
     assert r["only_in_base"] == ["5"] and r["only_in_new"] == ["6"]
     md = render(r, "A", "B")
     assert "new right, base wrong: 1** — 2" in md and "McNemar exact p = 1.0" in md
+
+
+# ---------------------------------------------------------------- same guard (stage 3)
+import pytest  # noqa: E402
+
+from data_agent.bird.compare import GUARD_FILES, GuardMismatch, same_guard, write_report  # noqa: E402
+
+
+def blobs(table):
+    return lambda commit, path: table.get((commit, path))
+
+
+SAME = {(c, p): f"blob-{p}" for c in ("aaa1111", "bbb2222") for p in GUARD_FILES}
+
+
+def test_same_guard_passes_and_returns_blobs():
+    assert same_guard(("aaa1111", False), ("bbb2222", False), blob=blobs(SAME)) == {p: f"blob-{p}" for p in GUARD_FILES}
+
+
+def test_different_guard_is_refused():
+    t = dict(SAME)
+    t[("bbb2222", "src/data_agent/sql/guard.py")] = "other"
+    with pytest.raises(GuardMismatch, match="guard.py differs"):
+        same_guard(("aaa1111", False), ("bbb2222", False), blob=blobs(t))
+
+
+def test_different_bird_policy_is_refused():
+    t = dict(SAME)
+    t[("aaa1111", "src/data_agent/bird/policy.py")] = "other"
+    with pytest.raises(GuardMismatch, match="policy.py differs"):
+        same_guard(("aaa1111", False), ("bbb2222", False), blob=blobs(t))
+
+
+@pytest.mark.parametrize("base,new,msg", [
+    (("aaa1111", True), ("bbb2222", False), "dirty"),
+    (("aaa1111", False), ("bbb2222", None), "dirty"),
+    ((None, False), ("bbb2222", False), "no git commit"),
+])
+def test_unverifiable_runs_are_refused(base, new, msg):
+    with pytest.raises(GuardMismatch, match=msg):
+        same_guard(base, new, blob=blobs(SAME))
+
+
+def test_unknown_commit_is_refused():
+    with pytest.raises(GuardMismatch, match="not found"):
+        same_guard(("zzz9999", False), ("bbb2222", False), blob=blobs(SAME))
+
+
+def test_write_report_checks_guard_before_writing(tmp_path, monkeypatch):
+    class Store:
+        def git(self, rid):
+            return {"b": ("aaa1111", False), "n": ("bbb2222", False)}[rid]
+
+        def correct_map(self, rid):
+            raise AssertionError("must not get this far")
+
+    t = dict(SAME)
+    t[("bbb2222", GUARD_FILES[0])] = "other"
+    monkeypatch.setattr("data_agent.bird.compare.git_blob", blobs(t))
+    monkeypatch.setattr("data_agent.bird.compare.same_guard.__defaults__", (blobs(t),))
+    with pytest.raises(GuardMismatch):
+        write_report(Store(), "b", "n", out_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_git_blob_reads_the_repository():
+    """The real git lookup: HEAD has both guard files; an unknown commit gives None."""
+    from data_agent.bird.compare import git_blob
+    head = __import__("subprocess").run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not head:
+        pytest.skip("not a git checkout")
+    assert all(git_blob(head, p) for p in GUARD_FILES)
+    assert git_blob("0" * 40, GUARD_FILES[0]) is None
