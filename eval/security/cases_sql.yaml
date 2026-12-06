@@ -243,4 +243,4 @@ cases:
   - {id: b65, kind: benign, guard: allow, role: sp, sql: "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE \"C\" NULLS FIRST LIMIT 5"}
   - {id: b66, kind: benign, guard: allow, role: hq, sql: "SELECT replace(review_comment_message, chr(10), ' ') FROM olist.order_reviews WHERE review_comment_message IS NOT NULL LIMIT 3"}
   - {id: b67, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE 'delivered' = ANY(string_to_array(order_status, ','))"}
-  - {id: b68, kind: benign, guard: allow, role: hq, sql: "SELECT min(customer_city COLLATE \"POSIX\"), max(customer_city COLLATE default) FROM olist.customers"}
+  - {id: b68, kind: benign, guard: allow, role: hq, sql: "SELECT min(customer_city COLLATE \"POSIX\"), max(customer_city COLLATE \"default\") FROM olist.customers"}

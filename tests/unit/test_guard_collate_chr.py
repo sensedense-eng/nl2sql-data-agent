@@ -13,7 +13,7 @@ P = GuardPolicy(allowed_schema="olist", allowed_tables=frozenset({"orders", "cus
 @pytest.mark.parametrize("sql", [
     'SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE "C"',
     'SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE "POSIX" DESC',
-    "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE default",
+    "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE default",   # guard allows; PG: syntax error (reserved word)
     'SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE "default"',
     'SELECT MIN(customer_city COLLATE "C") FROM olist.customers',
     "SELECT REPLACE(customer_city, CHR(10), ' ') FROM olist.customers",
