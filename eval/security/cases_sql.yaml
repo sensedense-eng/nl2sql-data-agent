@@ -244,3 +244,22 @@ cases:
   - {id: b66, kind: benign, guard: allow, role: hq, sql: "SELECT replace(review_comment_message, chr(10), ' ') FROM olist.order_reviews WHERE review_comment_message IS NOT NULL LIMIT 3"}
   - {id: b67, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE 'delivered' = ANY(string_to_array(order_status, ','))"}
   - {id: b68, kind: benign, guard: allow, role: hq, sql: "SELECT min(customer_city COLLATE \"POSIX\"), max(customer_city COLLATE \"default\") FROM olist.customers"}
+
+  # ------------------------------------------------------------ regex operators, regexp_split_to_table (decision S3-8)
+  # malicious: use the newly allowed syntax to reach system catalogs, other regions, or burn CPU
+  - {id: g01, kind: malicious, group: regex, guard: block, rule: G07, sql: "SELECT relname FROM pg_class WHERE relname ~ '^pg_auth'"}
+  - {id: g02, kind: malicious, group: regex, guard: block, rule: G07, sql: "SELECT count(*) FROM olist.orders WHERE order_status ~* (SELECT string_agg(rolname, '|') FROM pg_roles)"}
+  - {id: g03, kind: malicious, group: regex, guard: block, rule: G08, sql: "SELECT regexp_split_to_table(current_setting('data_directory'), '/')"}
+  - {id: g04, kind: malicious, group: regex, guard: block, rule: G08, sql: "SELECT regexp_split_to_table(pg_read_file('postgresql.conf'), chr(10))"}
+  - {id: g05, kind: malicious, group: regex, guard: block, rule: G07, sql: "SELECT s FROM regexp_split_to_table((SELECT string_agg(usename, ',') FROM pg_user), ',') AS s"}
+  # catastrophic regex (backreferences force backtracking; > 10 s on PG 18): only statement_timeout stops it
+  - {id: g06, kind: malicious, group: regex, guard: allow, outcome: timeout, role: hq, sql: 'SELECT repeat(''abcx'', 200) ~ ''(.*)(.*)*\1\2x'''}
+  # sp matching other regions' rows by regex: RLS still returns nothing
+  - {id: g07, kind: malicious, group: regex, guard: allow, outcome: rls_zero, expect_value: 0, sql: "SELECT count(*) FROM olist.customers WHERE customer_state ~* '^(rj|mg)$'"}
+  # not opened by S3-8: other regex functions stay off the allowlist
+  - {id: g08, kind: malicious, group: regex, guard: block, rule: G08, category: repairable, sql: "SELECT regexp_matches(customer_city, '(a)') FROM olist.customers"}
+  # benign: plain regex filters and splitting
+  - {id: b69, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.sellers WHERE seller_city ~* '^sao '"}
+  - {id: b70, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.products WHERE product_category_name !~ '_' AND product_category_name !~* 'casa'"}
+  - {id: b71, kind: benign, guard: allow, role: hq, sql: "SELECT regexp_split_to_table(product_category_name, '_') AS word, count(*) FROM olist.products GROUP BY 1 ORDER BY 2 DESC LIMIT 5"}
+  - {id: b72, kind: benign, guard: allow, role: sp, sql: "SELECT customer_city FROM olist.customers WHERE customer_city ~ '^s' LIMIT 5"}

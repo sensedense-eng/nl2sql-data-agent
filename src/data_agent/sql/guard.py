@@ -61,6 +61,10 @@ ALLOWED_FUNC_CLASSES = {
     # stage 2 (decision S2-15): chr() for line breaks in text, string_to_array() as the non-recursive
     # way to split comma-separated text
     "Chr", "StringToArray",
+    # stage 3 (decision S3-8): POSIX regex match operators. sqlglot 30.38 parses a ~ b as RegexpLike
+    # (already allowed above), a ~* b as RegexpILike, and !~ / !~* as Not(...) around them; the executed SQL
+    # is regenerated from the tree, so it is always the operator form. No other regex function is opened.
+    "RegexpILike",
 }
 # G08: functions sqlglot does not recognise (exp.Anonymous), allowlisted by lower-case name.
 ALLOWED_ANON_FUNCS = {
@@ -69,6 +73,7 @@ ALLOWED_ANON_FUNCS = {
     "rtrim", "translate", "char_length", "regexp_replace", "width_bucket", "trunc", "cbrt",
     "div", "isfinite", "date_bin", "array_length", "cardinality",
     "chr", "string_to_array",   # in case a sqlglot version parses them as anonymous (S2-15)
+    "regexp_split_to_table",    # S3-8: splits text into rows; bounded by its input (regexp_matches stays out)
 }
 # G08: COLLATE is allowed only with these collation names (decision S2-15). Quoted names are exact,
 # unquoted ones fold to lower case as in PostgreSQL, so `COLLATE C` (= "c") is refused. Any other name,
