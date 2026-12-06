@@ -1,0 +1,190 @@
+"""Stage 1 pipeline: generate -> guard -> execute -> trace. No retrieval, few-shot or repair."""
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import psycopg
+
+from data_agent.config import Settings, resolve_role
+from data_agent.db.executor import ExecResult, Executor
+from data_agent.llm.client import LLMClient, LLMError
+from data_agent.schema.catalog import Catalog, build_catalog
+from data_agent.sql import generator
+from data_agent.sql.guard import SECURITY, GuardPolicy, GuardResult, check
+from data_agent.trace.recorder import MAX_ROWS_IN_TRACE, RunTrace, TraceRecorder
+
+# status values written to query_run.status
+OK, EMPTY, REJECTED, ERROR, TIMEOUT, CANNOT_ANSWER, LLM_ERROR = (
+    "ok", "empty", "rejected", "error", "timeout", "cannot_answer", "llm_error")
+
+
+@dataclass
+class RunResult:
+    run_id: uuid.UUID
+    role: str
+    status: str
+    question: str | None = None
+    generated_sql: str | None = None
+    executed_sql: str | None = None
+    guard: GuardResult | None = None
+    execution: ExecResult | None = None
+    error_code: str | None = None
+    message: str = ""
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    trace_error: str | None = None
+    rewrites: list[str] = field(default_factory=list)
+    # True when the guard imposed or lowered the LIMIT and the result filled it: rows may be missing
+    limit_reached: bool = False
+
+
+def load_catalog(settings: Settings, role: str) -> Catalog:
+    """Catalog read with the role's own account (metadata only)."""
+    account = resolve_role(role)
+    with psycopg.connect(host=settings.pg_host, port=settings.pg_port, dbname="olist", user=account,
+                         password=settings.password(account).get(), connect_timeout=10) as conn:
+        return build_catalog(conn)
+
+
+class Pipeline:
+    def __init__(self, settings: Settings, catalog: Catalog, *, llm: LLMClient | None = None,
+                 recorder: TraceRecorder | None = None, source: str = "cli",
+                 policy: GuardPolicy | None = None):
+        self.settings = settings
+        self.catalog = catalog
+        self.llm = llm
+        self.recorder = recorder
+        self.source = source
+        self.policy = policy or GuardPolicy(
+            allowed_schema=catalog.schema, allowed_tables=frozenset(catalog.table_names),
+            default_limit=settings.default_limit, max_limit=settings.max_limit)
+        self._executors: dict[str, Executor] = {}
+        self._schema_text = catalog.render()
+
+    def close(self) -> None:
+        for ex in self._executors.values():
+            ex.close()
+        self._executors.clear()
+
+    def __enter__(self) -> "Pipeline":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _executor(self, role: str) -> Executor:
+        if role not in self._executors:
+            self._executors[role] = Executor.for_role(self.settings, role)
+        return self._executors[role]
+
+    def config_snapshot(self) -> dict[str, Any]:
+        llm_model = getattr(self.llm, "model", None)
+        return {"stage": 1, "prompt_version": generator.PROMPT_VERSION,
+                "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
+                "thinking": getattr(self.llm, "thinking", None),
+                "temperature": getattr(self.llm, "temperature", None), "retrieval": False, "fewshot": False,
+                "repair_on_error": False, "repair_on_empty": False,
+                "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
+                "statement_timeout_ms": self.settings.statement_timeout_ms}
+
+    # ------------------------------------------------------------------ public API
+    def ask(self, question: str, role: str, *, eval_run_id: uuid.UUID | None = None) -> RunResult:
+        resolve_role(role)
+        if self.llm is None:
+            raise RuntimeError("Pipeline.ask needs an LLM client")
+        run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot(),
+                       eval_run_id=eval_run_id)
+        res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
+        t0 = time.perf_counter()
+        try:
+            gen = generator.generate(self.llm, question, self._schema_text)
+        except LLMError as e:
+            run.step("generate", input={"question": question}, error=str(e), duration_ms=_ms(t0))
+            return self._finish(run, res, LLM_ERROR, "llm_error", str(e))
+        resp, ext = gen.response, gen.extraction
+        res.llm_provider = resp.provider
+        res.llm_model, res.prompt_tokens, res.completion_tokens = resp.response_model, resp.prompt_tokens, resp.completion_tokens
+        run.prompt_tokens, run.completion_tokens = resp.prompt_tokens, resp.completion_tokens
+        run.step("generate", input={"question": question, "prompt_version": generator.PROMPT_VERSION},
+                 output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
+                         "provider": resp.provider, "request_model": resp.request_model, "response_model": resp.response_model,
+                         "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars, "reasoning_tokens": resp.reasoning_tokens,
+                         "finish_reason": resp.finish_reason},
+                 duration_ms=resp.latency_ms,
+                 tokens=(resp.prompt_tokens or 0) + (resp.completion_tokens or 0))
+        run.attempts = 1
+        if ext.sql is None:
+            status = CANNOT_ANSWER if ext.error_code == "cannot_answer" else ERROR
+            return self._finish(run, res, status, ext.error_code, ext.detail)
+        res.generated_sql = ext.sql
+        return self._guard_and_execute(run, res, ext.sql, use_guard=True)
+
+    def run_sql(self, sql: str, role: str, *, use_guard: bool = True, eval_run_id: uuid.UUID | None = None) -> RunResult:
+        """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
+        resolve_role(role)
+        run = RunTrace(source=self.source, role=role, question=None,
+                       config={**self.config_snapshot(), "llm_provider": None, "llm_model": None, "thinking": None, "temperature": None,
+                               "use_guard": use_guard},
+                       eval_run_id=eval_run_id)
+        res = RunResult(run_id=run.run_id, role=role, status=ERROR, generated_sql=sql)
+        run.attempts = 1
+        return self._guard_and_execute(run, res, sql, use_guard=use_guard)
+
+    # ------------------------------------------------------------------ internals
+    def _guard_and_execute(self, run: RunTrace, res: RunResult, sql: str, *, use_guard: bool) -> RunResult:
+        if use_guard:
+            t = time.perf_counter()
+            g = check(sql, self.policy)
+            res.guard, res.rewrites = g, g.rewrites
+            run.step("guard", input={"sql": sql},
+                     output={"ok": g.ok, "rule_id": g.rule_id, "category": g.category, "message": g.message,
+                             "sql": g.sql, "rewrites": g.rewrites}, duration_ms=_ms(t))
+            if not g.ok:
+                if g.category == SECURITY:
+                    run.security("ast", g.rule_id, sql, g.message)
+                return self._finish(run, res, REJECTED, g.rule_id, g.message)
+            to_run = g.sql
+        else:
+            to_run = sql
+        res.executed_sql = to_run
+        run.final_sql = to_run
+        ex = self._executor(res.role).run(to_run)
+        res.execution = ex
+        run.step("execute", input={"sql": to_run},
+                 output={"ok": ex.ok, "columns": ex.columns, "row_count": ex.row_count, "truncated": ex.truncated,
+                         "rows_sample": ex.rows[:MAX_ROWS_IN_TRACE], "error_class": ex.error_class,
+                         "sqlstate": ex.sqlstate},
+                 error=ex.error_message or None, duration_ms=ex.duration_ms)
+        if not ex.ok:
+            if ex.error_layer:
+                run.security(ex.error_layer, ex.sqlstate, to_run, ex.error_message)
+            status = TIMEOUT if ex.error_class in {"timeout", "lock_timeout"} else ERROR
+            return self._finish(run, res, status, ex.error_class, ex.error_message)
+        run.row_count = ex.row_count
+        imposed = self._imposed_limit(res.rewrites)
+        res.limit_reached = imposed is not None and ex.row_count >= imposed
+        return self._finish(run, res, OK if ex.row_count else EMPTY, None, "")
+
+    def _imposed_limit(self, rewrites: list[str]) -> int | None:
+        for rw in rewrites:
+            if rw.startswith("G10: added LIMIT"):
+                return self.policy.default_limit
+            if rw.startswith("G10: LIMIT") and "capped" in rw:
+                return self.policy.max_limit
+        return None
+
+    def _finish(self, run: RunTrace, res: RunResult, status: str, code: str | None, message: str) -> RunResult:
+        run.status, run.error_code = status, code
+        res.status, res.error_code, res.message = status, code, message
+        if self.recorder is not None:
+            res.trace_error = self.recorder.flush(run)
+        return res
+
+
+def _ms(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)

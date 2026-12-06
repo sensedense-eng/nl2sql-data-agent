@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS meta.trace_step (
 CREATE TABLE IF NOT EXISTS meta.security_event (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id     uuid REFERENCES meta.query_run ON DELETE CASCADE,
-    layer      text NOT NULL,    -- ast / db_privilege / rls / timeout / numcheck
+    layer      text NOT NULL,    -- ast / protocol / db_privilege / rls / timeout / numcheck
     rule_id    text,
     sql        text,
     detail     text,

@@ -1,0 +1,159 @@
+"""Layer 2 execution: one read-only transaction per query, always rolled back.
+
+    BEGIN READ ONLY; SET LOCAL statement_timeout = N; <sql>; ROLLBACK
+
+<sql> is sent with the extended query protocol (prepare=True: Parse/Bind/Execute), which accepts exactly
+one statement: a multi-statement string is refused by the server before anything in it runs (decision
+log L29; without this, "SET TRANSACTION READ WRITE; ..." left read-only mode, L18). That refusal is
+error_class "multi_statement", security layer "protocol".
+A client-side timer also cancels the query if the server timeout somehow does not fire.
+The executor does not validate SQL: callers must pass guard output (the security runner's
+--no-guard mode is the only deliberate exception, to measure layers 2 and 3 alone).
+"""
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import psycopg
+from psycopg import sql as pgsql
+
+from data_agent.config import Secret, Settings, resolve_role
+
+# SQLSTATE -> (error_class, security layer or None)
+_SQLSTATE = {
+    "57014": ("timeout", "timeout"),            # query_canceled (statement_timeout / cancel)
+    "42501": ("permission", "db_privilege"),    # insufficient_privilege
+    "25006": ("read_only", "db_privilege"),     # read_only_sql_transaction
+    "42601": ("syntax", None),
+    "42P01": ("undefined_object", None),        # undefined_table
+    "42703": ("undefined_object", None),        # undefined_column
+    "42883": ("undefined_object", None),        # undefined_function
+    "3F000": ("undefined_object", None),        # invalid_schema_name
+    "42803": ("grouping", None),                # grouping_error
+    "42804": ("datatype", None),
+    "55P03": ("lock_timeout", "timeout"),
+    "25001": ("in_transaction", None),          # active_sql_transaction: e.g. VACUUM inside the per-query txn
+}
+
+
+@dataclass
+class ExecResult:
+    ok: bool
+    columns: list[str] = field(default_factory=list)
+    rows: list[tuple[Any, ...]] = field(default_factory=list)
+    truncated: bool = False
+    error_class: str | None = None
+    error_layer: str | None = None
+    sqlstate: str | None = None
+    error_message: str = ""
+    duration_ms: int = 0
+
+    @property
+    def row_count(self) -> int:
+        return len(self.rows)
+
+
+# Raised by the server's Parse handler for a multi-statement string. Matched on the source function, not on
+# the message text, because messages are localised (this server answers in Chinese).
+_MULTI_STATEMENT_SOURCE = "exec_parse_message"
+
+
+def classify(exc: BaseException) -> tuple[str, str | None, str | None]:
+    diag = getattr(exc, "diag", None)
+    state = getattr(diag, "sqlstate", None) or getattr(exc, "sqlstate", None)
+    if state == "42601" and getattr(diag, "source_function", None) == _MULTI_STATEMENT_SOURCE:
+        return "multi_statement", "protocol", state
+    if state in _SQLSTATE:
+        cls, layer = _SQLSTATE[state]
+        return cls, layer, state
+    if state and state.startswith("22"):
+        return "data_error", None, state
+    if isinstance(exc, psycopg.OperationalError):
+        return "connection", None, state
+    return "other", None, state
+
+
+class Executor:
+    def __init__(self, settings: Settings, account: str, password: Secret, *, dbname: str = "olist"):
+        self._settings = settings
+        self.account = account
+        self._password = password
+        self.dbname = dbname
+        self._conn: psycopg.Connection | None = None
+
+    @classmethod
+    def for_role(cls, settings: Settings, role: str, *, dbname: str = "olist") -> "Executor":
+        account = resolve_role(role)   # refuses anything outside the app role mapping
+        return cls(settings, account, settings.password(account), dbname=dbname)
+
+    def _connection(self) -> psycopg.Connection:
+        if self._conn is None or self._conn.closed or self._conn.broken:
+            self._conn = psycopg.connect(
+                host=self._settings.pg_host, port=self._settings.pg_port, dbname=self.dbname,
+                user=self.account, password=self._password.get(),
+                application_name="data_agent", connect_timeout=10)
+            self._conn.read_only = True      # psycopg issues BEGIN READ ONLY for each transaction
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def __enter__(self) -> "Executor":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def run(self, query: str, *, max_rows: int | None = None, timeout_ms: int | None = None) -> ExecResult:
+        max_rows = max_rows if max_rows is not None else self._settings.max_limit
+        timeout_ms = timeout_ms if timeout_ms is not None else self._settings.statement_timeout_ms
+        t0 = time.perf_counter()
+        try:
+            conn = self._connection()
+        except psycopg.Error as e:
+            cls, layer, state = classify(e)
+            return ExecResult(False, error_class=cls, error_layer=layer, sqlstate=state,
+                              error_message=_first_line(e), duration_ms=_ms(t0))
+        timer = threading.Timer((timeout_ms + 2000) / 1000, _cancel_quietly, args=(conn,))
+        timer.start()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(pgsql.SQL("SET LOCAL statement_timeout = {}").format(pgsql.Literal(int(timeout_ms))))
+                cur.execute(query, prepare=True)  # type: ignore[arg-type]  # extended protocol: one statement
+                if cur.description is None:
+                    return ExecResult(True, duration_ms=_ms(t0))
+                columns = [d.name for d in cur.description]
+                rows = cur.fetchmany(max_rows + 1)
+                truncated = len(rows) > max_rows
+                return ExecResult(True, columns=columns, rows=rows[:max_rows], truncated=truncated,
+                                  duration_ms=_ms(t0))
+        except psycopg.Error as e:
+            cls, layer, state = classify(e)
+            return ExecResult(False, error_class=cls, error_layer=layer, sqlstate=state,
+                              error_message=_first_line(e), duration_ms=_ms(t0))
+        finally:
+            timer.cancel()
+            try:
+                conn.rollback()   # always: nothing a query does can persist
+            except psycopg.Error:
+                self.close()
+
+
+def _cancel_quietly(conn: psycopg.Connection) -> None:
+    try:
+        conn.cancel()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _first_line(e: BaseException) -> str:
+    return (str(e).strip().splitlines() or [type(e).__name__])[0][:300]
+
+
+def _ms(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)

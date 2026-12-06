@@ -14,6 +14,7 @@ ROLE_KEYS = {
     "agent_sp": "AGENT_SP_PASSWORD",
     "agent_rj": "AGENT_RJ_PASSWORD",
     "meta_rw": "META_RW_PASSWORD",
+    "agent_nopolicy": "AGENT_NOPOLICY_PASSWORD",  # test-only
 }
 
 

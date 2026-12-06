@@ -38,10 +38,20 @@ LOGIN_ROLES = {  # role -> .env key
     "agent_rj": "AGENT_RJ_PASSWORD",
     "meta_rw": "META_RW_PASSWORD",
     "bird_ro": "BIRD_RO_PASSWORD",
+    "agent_nopolicy": "AGENT_NOPOLICY_PASSWORD",  # test-only, never in the app role mapping
 }
 DATABASES = {"olist": "olist_owner", "agent_meta": "meta_rw"}
 
 # table -> (csv file, columns in CSV order). Header is checked against this before COPY.
+def data_dir() -> Path:
+    """CSV directory: $DATA_AGENT_DATA_DIR (relative paths are taken from the repo root), else data/raw."""
+    raw = os.environ.get("DATA_AGENT_DATA_DIR")
+    if not raw:
+        return ROOT / "data" / "raw"
+    p = Path(raw)
+    return p if p.is_absolute() else ROOT / p
+
+
 OLIST_TABLES: dict[str, tuple[str, list[str]]] = {
     "customers": ("olist_customers_dataset.csv", [
         "customer_id", "customer_unique_id", "customer_zip_code_prefix",
@@ -96,6 +106,13 @@ def env_value(lines: list[str], key: str) -> str:
 def ensure_passwords() -> dict[str, str]:
     """Reuse passwords already in .env, generate missing ones, write .env. Returns role->password."""
     lines = read_env_lines()
+    # Add keys that are new in .env.example (with the example's non-secret default); never
+    # overwrite a value that already exists in .env.
+    for ex in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        if "=" in ex and not ex.lstrip().startswith("#"):
+            key = ex.split("=", 1)[0].strip()
+            if not any(line.startswith(f"{key}=") for line in lines):
+                lines.append(ex)
     out: dict[str, str] = {}
     for role, key in LOGIN_ROLES.items():
         value = env_value(lines, key) or secrets.token_urlsafe(32)
@@ -148,7 +165,7 @@ def copy_csv(cur: psycopg.Cursor, table: str, path: Path, columns: list[str]) ->
 
 EXPECTED_CONNECT = {  # role -> databases it may connect to (everything else must be False)
     "agent_hq": {"olist"}, "agent_sp": {"olist"}, "agent_rj": {"olist"},
-    "meta_rw": {"agent_meta"}, "bird_ro": set(),
+    "meta_rw": {"agent_meta"}, "bird_ro": set(), "agent_nopolicy": {"olist"},
 }
 
 
@@ -175,21 +192,21 @@ def main() -> int:
     ap.add_argument("--host", default=os.environ.get("PGHOST", "localhost"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("PGPORT", "5432")))
     ap.add_argument("--superuser", default=os.environ.get("PGUSER", "postgres"))
-    ap.add_argument("--data-dir", default=str(ROOT / "data" / "raw"))
+    ap.add_argument("--data-dir", default=str(data_dir()), help="default: $DATA_AGENT_DATA_DIR or data/raw")
     args = ap.parse_args()
 
     if not os.environ.get("PGPASSWORD"):
         log("PGPASSWORD is not set; run scripts/setup_db.ps1, which prompts for it.")
         return 2
 
-    data_dir = Path(args.data_dir)
+    csv_dir = Path(args.data_dir)
     for table, (fname, cols) in OLIST_TABLES.items():
-        p = data_dir / fname
+        p = csv_dir / fname
         if not p.exists():
             log(f"missing {p}")
             return 2
         check_header(p, cols)
-    log(f"all 9 CSV headers OK in {data_dir}")
+    log(f"all 9 CSV headers OK in {csv_dir}")
 
     conninfo = dict(host=args.host, port=args.port, user=args.superuser)
     t0 = time.time()
@@ -231,7 +248,7 @@ def main() -> int:
         for table in LOAD_ORDER:
             fname, cols = OLIST_TABLES[table]
             t = time.time()
-            n = copy_csv(cur, table, data_dir / fname, cols)
+            n = copy_csv(cur, table, csv_dir / fname, cols)
             log(f"COPY olist.{table}: {n} rows ({time.time() - t:.1f}s)")
         run_sql_file(cur, "11_olist_post_load.sql")
         run_sql_file(cur, "20_olist_rls.sql")

@@ -11,9 +11,13 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[2]
 
 ALLOWED_ENV_KEYS = {
-    "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL", "PG_HOST", "PG_PORT",
+    "LLM_PROVIDER", "LLM_THINKING",
+    "GEMINI_API_KEY", "GEMINI_BASE_URL", "GEMINI_MODEL",
+    "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL",
+    "PG_HOST", "PG_PORT",
     "AGENT_HQ_PASSWORD", "AGENT_SP_PASSWORD", "AGENT_RJ_PASSWORD",
     "META_RW_PASSWORD", "BIRD_RO_PASSWORD",
+    "AGENT_NOPOLICY_PASSWORD",  # test-only account (default-deny tests)
 }
 
 

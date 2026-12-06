@@ -5,3 +5,6 @@ psycopg[binary]
 python-dotenv
 pytest>=8
 pyyaml
+openai
+sqlglot
+rich

@@ -3,3 +3,6 @@
 psycopg[binary]>=3.2
 python-dotenv>=1.0
 pyyaml>=6
+openai>=1.50
+sqlglot>=26
+rich>=13

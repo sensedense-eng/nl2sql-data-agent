@@ -1,0 +1,9 @@
+表结构：
+<<<SCHEMA
+$schema
+SCHEMA>>>
+
+用户问题：
+<<<QUESTION
+$question
+QUESTION>>>
