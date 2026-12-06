@@ -98,7 +98,7 @@ data/bird/
   - 68 个主键、87 个外键（`ALTER TABLE ONLY ... ADD CONSTRAINT`）；
   - 25 个唯一索引（`CREATE UNIQUE INDEX`，sqlite autoindex 转来的）；
   - 24 个列默认值 `nextval(...)`。
-  - **数据**：用 75 个 `COPY public.<t> (...) FROM stdin;` 块载入，共 3,898,189 行数据。
+  - **数据**：用 75 个 `COPY public.<t> (...) FROM stdin;` 块载入，共 3,898,114 行数据（不含 75 个结束行 `\.`）。
 - **标识符**：798 列中有 37 列名含大写或空格，需要加双引号，例如 `frpm."Free Meal Count (Ages 5-17)"`、`examination."ANA Pattern"`。还有表名是保留字：`public."order"`。
 - **与题目的静态一致性**：
   - **做法**：用 sqlglot 按 PostgreSQL 规则折叠标识符后，检查两版 gold SQL 引用的表和列是否都在 dump 的 `CREATE TABLE` 中。
