@@ -4,7 +4,7 @@ No row is copied from the Olist data (CC BY-NC-SA); every id, name and value is 
 from a fixed seed, so the output is byte-for-byte reproducible and can be committed under MIT.
 
 It reproduces the traps documented in docs/data_notes.md so the CI exercises them:
-  * one review_id shared by several orders             (review PK is (review_id, order_id))
+  * one review_id shared by several orders, same content (review PK is (review_id, order_id))
   * orders with more than one review                    (count DISTINCT order_id vs rows)
   * repeated zip prefixes in geolocation, incl. exact duplicate rows (geo fan-out)
   * customer zip prefixes missing from geolocation
@@ -158,7 +158,9 @@ def build() -> dict[str, list[list[object]]]:
     for k in range(3):  # one review_id covering two different orders
         a, b = rows["order_reviews"][10 + k * 30], rows["order_reviews"][11 + k * 30]
         if a[1] != b[1]:
-            b[0] = a[0]
+            # upstream: the rows of a shared review_id are copies of one review (same score, text, dates;
+            # 789 of 789 in the full data, 2026-12-06), only order_id differs
+            b[0], b[2:] = a[0], list(a[2:])
     return rows
 
 
