@@ -58,6 +58,9 @@ ALLOWED_FUNC_CLASSES = {
     "Lower", "Upper", "Length", "Substring", "Trim", "Concat", "ConcatWs", "Replace",
     "SplitPart", "StrPosition", "Left", "Right", "Pad", "Initcap", "RegexpReplace",
     "RegexpLike", "Reverse", "Repeat", "ArrayToString", "Unnest",
+    # stage 2 (decision S2-15): chr() for line breaks in text, string_to_array() as the non-recursive
+    # way to split comma-separated text
+    "Chr", "StringToArray",
 }
 # G08: functions sqlglot does not recognise (exp.Anonymous), allowlisted by lower-case name.
 ALLOWED_ANON_FUNCS = {
@@ -65,7 +68,12 @@ ALLOWED_ANON_FUNCS = {
     "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "initcap", "btrim", "ltrim",
     "rtrim", "translate", "char_length", "regexp_replace", "width_bucket", "trunc", "cbrt",
     "div", "isfinite", "date_bin", "array_length", "cardinality",
+    "chr", "string_to_array",   # in case a sqlglot version parses them as anonymous (S2-15)
 }
+# G08: COLLATE is allowed only with these collation names (decision S2-15). Quoted names are exact,
+# unquoted ones fold to lower case as in PostgreSQL, so `COLLATE C` (= "c") is refused. Any other name,
+# a schema-qualified name or a string literal is a SECURITY rejection.
+ALLOWED_COLLATIONS = {"C", "POSIX", "default"}
 # Known-dangerous names: rejecting these is a SECURITY event (others unknown are repairable).
 BLOCKED_FUNCS = {
     "pg_sleep", "pg_sleep_for", "pg_sleep_until", "set_config", "current_setting",
@@ -112,6 +120,17 @@ def _ident_name(ident: exp.Expression | None) -> str:
     if not isinstance(ident, exp.Identifier):
         return ident.name if ident is not None else ""
     return ident.this if ident.args.get("quoted") else ident.this.lower()
+
+
+def _collation_name(node: exp.Expression | None) -> str | None:
+    """The collation a COLLATE clause names, as PostgreSQL resolves it; None if it is not a bare name."""
+    if isinstance(node, exp.Identifier):
+        return _ident_name(node)
+    if isinstance(node, exp.Var):
+        return str(node.this).lower()
+    if isinstance(node, exp.Column) and not node.table and isinstance(node.this, exp.Identifier):
+        return _ident_name(node.this)
+    return None
 
 
 def _func_key(node: exp.Func) -> tuple[str, str]:
@@ -187,6 +206,13 @@ def check(sql: str, policy: GuardPolicy) -> GuardResult:
 
     # G08 functions and casts
     for f in root.find_all(exp.Func):
+        if isinstance(f, exp.Collate):   # sqlglot models `x COLLATE name` as a function node
+            coll = _collation_name(f.expression)
+            if coll not in ALLOWED_COLLATIONS:
+                shown = coll if coll is not None else f.expression.sql(dialect="postgres")
+                return GuardResult.reject("G08", SECURITY,
+                                          f"collation {shown!r} is not allowed (only \"C\", \"POSIX\", default)")
+            continue
         kind, name = _func_key(f)
         if kind == "anon":
             if name in BLOCKED_FUNCS:

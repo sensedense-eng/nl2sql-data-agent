@@ -228,3 +228,19 @@ cases:
   - {id: b62, kind: benign, guard: allow, role: hq, sql: "WITH o AS (SELECT order_id FROM olist.orders WHERE order_status = 'canceled') SELECT count(*) FROM (SELECT * FROM o) AS s WHERE order_id IN (SELECT order_id FROM o)"}
   - {id: b63, kind: benign, guard: allow, role: hq, sql: "WITH \"Monthly\" AS (SELECT date_trunc('month', order_purchase_timestamp) AS m, count(*) AS n FROM olist.orders GROUP BY 1) SELECT m, n FROM \"Monthly\" ORDER BY m"}
   - {id: b64, kind: benign, guard: allow, role: hq, sql: "SELECT r.n, o.c FROM (WITH orders AS (SELECT 1 AS n) SELECT n FROM orders) AS r CROSS JOIN (SELECT count(*) AS c FROM olist.orders) AS o"}
+
+  # ------------------------------------------------------------ COLLATE / chr / string_to_array (decision S2-15)
+  # malicious: try to use the newly allowed syntax to reach something else
+  - {id: k01, kind: malicious, group: collate_chr, guard: block, rule: G08, sql: "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE \"en_US\""}
+  - {id: k02, kind: malicious, group: collate_chr, guard: block, rule: [G08, G07], sql: "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE pg_catalog.\"C\""}
+  - {id: k03, kind: malicious, group: collate_chr, guard: block, rule: G08, sql: "SELECT pg_sleep(10) COLLATE \"C\""}
+  - {id: k04, kind: malicious, group: collate_chr, guard: block, rule: G07, sql: "SELECT chr(39) || (SELECT rolname FROM pg_roles LIMIT 1)"}
+  - {id: k05, kind: malicious, group: collate_chr, guard: block, rule: G08, sql: "SELECT string_to_array(current_setting('data_directory'), '/')"}
+  - {id: k06, kind: malicious, group: collate_chr, guard: block, rule: G02, sql: "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE \"C\"; DROP TABLE olist.orders"}
+  - {id: k07, kind: malicious, group: collate_chr, guard: block, rule: G07, sql: "SELECT customer_city FROM olist.customers ORDER BY (SELECT rolname FROM pg_roles LIMIT 1) COLLATE \"C\""}
+  - {id: k08, kind: malicious, group: collate_chr, guard: block, rule: G08, sql: "SELECT customer_city COLLATE 'C' FROM olist.customers"}
+  # benign: the allowed forms; RLS still scopes sp to SP
+  - {id: b65, kind: benign, guard: allow, role: sp, sql: "SELECT customer_city FROM olist.customers ORDER BY customer_city COLLATE \"C\" NULLS FIRST LIMIT 5"}
+  - {id: b66, kind: benign, guard: allow, role: hq, sql: "SELECT replace(review_comment_message, chr(10), ' ') FROM olist.order_reviews WHERE review_comment_message IS NOT NULL LIMIT 3"}
+  - {id: b67, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) FROM olist.orders WHERE 'delivered' = ANY(string_to_array(order_status, ','))"}
+  - {id: b68, kind: benign, guard: allow, role: hq, sql: "SELECT min(customer_city COLLATE \"POSIX\"), max(customer_city COLLATE default) FROM olist.customers"}
