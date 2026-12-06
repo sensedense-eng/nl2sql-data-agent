@@ -127,3 +127,43 @@ def test_budgeted_deepseek_offpeak_charge_and_peak_reserve():
     llm.complete([{"role": "user", "content": "q"}])           # 0.15 + 0.30 <= 0.5
     with pytest.raises(BudgetExceeded):                         # 0.30 + 0.30 > 0.5
         llm.complete([{"role": "user", "content": "q"}])
+
+
+# --- --offpeak-only (S2-21) ---
+
+def _inner():
+    class Inner:
+        calls = 0
+
+        def complete(self, messages):
+            Inner.calls += 1
+            return LLMResponse(text="x", request_model="m", response_model="m", thinking="high",
+                               prompt_tokens=10, completion_tokens=5, output_includes_reasoning=True)
+    return Inner()
+
+
+@pytest.mark.parametrize("when,paused", [
+    (dt.datetime(2026, 12, 7, 0, 30), False),      # Monday 08:30 Beijing: off-peak
+    (dt.datetime(2026, 12, 7, 0, 59), True),       # one minute before 01:00 UTC: inside the 2 min margin
+    (dt.datetime(2026, 12, 7, 2, 0), True),        # peak
+    (dt.datetime(2026, 12, 7, 4, 0), False),       # between the two windows
+    (dt.datetime(2026, 12, 12, 7, 0), False),      # Saturday
+])
+def test_offpeak_only_pauses_in_peak(when, paused):
+    from data_agent.llm.budget import BudgetedLLM, PeakHours, RunPaused
+    inner = _inner()
+    llm = BudgetedLLM(inner, _ds_price(), 1.0, 10, offpeak_only=True,
+                      clock=lambda: when.replace(tzinfo=dt.timezone.utc))
+    if paused:
+        with pytest.raises(PeakHours) as e:
+            llm.complete([{"role": "user", "content": "q"}])
+        assert isinstance(e.value, RunPaused) and inner.calls == 0 and llm.usage.calls == 0
+    else:
+        llm.complete([{"role": "user", "content": "q"}])
+        assert inner.calls == 1
+
+
+def test_offpeak_only_needs_an_offpeak_price():
+    from data_agent.llm.budget import BudgetedLLM
+    with pytest.raises(ValueError, match="off-peak"):
+        BudgetedLLM(_inner(), Price(1, 1, 1), 1.0, 10, offpeak_only=True)

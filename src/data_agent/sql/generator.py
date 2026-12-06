@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Callable
 from importlib import resources
 from string import Template
 
@@ -16,6 +17,10 @@ class PromptSet:
     version: str
     system: str          # file names in data_agent/llm/prompts
     user: str
+    # optional: builds the messages itself from (question, schema_text, evidence); system/user unused.
+    # Used for the official BIRD baseline prompt (bird.official_prompt).
+    builder: Callable[[str, str, str], list[dict[str, str]]] | None = None
+    last_sql_block: bool = False   # several ```sql blocks: take the last one instead of refusing
 
 
 OLIST = PromptSet(PROMPT_VERSION, "generate_sql_system.txt", "generate_sql_user.txt")
@@ -56,6 +61,8 @@ def build_messages(question: str, schema_text: str, *, evidence: str = "",
                    prompts: PromptSet = OLIST) -> list[dict[str, str]]:
     """Substitution is single-pass (string.Template), so `$` text inside the question, evidence or schema
     is never expanded again."""
+    if prompts.builder is not None:
+        return prompts.builder(question, schema_text, evidence)
     block = Template(EVIDENCE_BLOCK).safe_substitute(evidence=evidence.strip()) if evidence.strip() else ""
     user = Template(_prompt(prompts.user)).safe_substitute(schema=schema_text, question=question,
                                                            evidence_block=block)
@@ -63,10 +70,14 @@ def build_messages(question: str, schema_text: str, *, evidence: str = "",
             {"role": "user", "content": user}]
 
 
-def extract_sql(text: str) -> Extraction:
+def extract_sql(text: str, *, last: bool = False) -> Extraction:
+    """last=True: with several SQL code blocks take the last one (detail records how many there were)."""
     if not text or not text.strip():
         return Extraction(None, "empty")
     blocks = [body for lang, body in _FENCE.findall(text) if lang.lower() in _SQL_LANGS]
+    if len(blocks) > 1 and last:
+        sql = blocks[-1].strip().rstrip(";").strip()
+        return Extraction(sql, None, f"last of {len(blocks)} code blocks") if sql else Extraction(None, "empty")
     if len(blocks) > 1:
         return Extraction(None, "multiple_sql", f"{len(blocks)} code blocks")
     if len(blocks) == 1:
@@ -84,4 +95,4 @@ def generate(llm: LLMClient, question: str, schema_text: str, *, evidence: str =
              prompts: PromptSet = OLIST) -> Generation:
     messages = build_messages(question, schema_text, evidence=evidence, prompts=prompts)
     resp = llm.complete(messages)  # temperature: per provider (config.PROVIDERS)
-    return Generation(extract_sql(resp.text), resp, messages)
+    return Generation(extract_sql(resp.text, last=prompts.last_sql_block), resp, messages)

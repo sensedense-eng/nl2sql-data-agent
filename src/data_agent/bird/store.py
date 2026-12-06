@@ -40,6 +40,10 @@ class MetaStore:
              dirty, config.get("llm_model"), config.get("temperature"), n_total))
         return rid
 
+    def config(self, eval_run_id: uuid.UUID) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT config FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
+        return row[0] if row else None
+
     def kind(self, eval_run_id: uuid.UUID) -> str | None:
         row = self._conn.execute("SELECT kind FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
         return row[0] if row else None

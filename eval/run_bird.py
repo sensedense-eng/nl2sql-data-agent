@@ -30,7 +30,7 @@ from data_agent.bird import catalog
 from data_agent.bird.compare import write_report
 from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
                                    run)
-from data_agent.llm.budget import BudgetedLLM, Usage, load_prices, price_for
+from data_agent.llm.budget import BudgetedLLM, RunPaused, Usage, load_prices, price_for
 from data_agent.llm.client import OpenAICompatClient
 from data_agent.llm.gemini_native import GeminiNativeClient
 from data_agent.trace.recorder import TraceRecorder
@@ -72,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
                                                    "(default: number of items)")
     ap.add_argument("--provider", default="gemini", choices=("gemini", "deepseek"), help="pipeline: LLM provider")
     ap.add_argument("--model", help="pipeline: model id (default <PROVIDER>_MODEL)")
+    ap.add_argument("--prompt", default="ours", choices=("ours", "official"),
+                    help="pipeline: bird-gen-v1 (ours) or the official baseline template (Q6)")
+    ap.add_argument("--offpeak-only", action="store_true",
+                    help="pipeline: pause before any call in a peak-price window (DeepSeek); resume later")
     ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
     ap.add_argument("--compare-to", type=uuid.UUID, help="base eval_run_id: write a paired comparison report "
                                                           "(eval/bird/reports/) when the run completes")
@@ -107,15 +111,31 @@ def main(argv: list[str] | None = None) -> int:
         elif args.mode == "selfcheck-guard":
             predictor = guard_predictor(tables)
         else:
-            llm, extra = pipeline_llm(settings, args, store, len(chosen))
+            try:
+                llm, extra = pipeline_llm(settings, args, store, len(chosen))
+            except RunPaused as e:      # e.g. --offpeak-only during peak hours: nothing started
+                raise SystemExit(f"not started: {e}") from None
             config.update(extra)
+            prompts_for = None
+            if args.prompt == "official":
+                from data_agent.bird import official_prompt
+                template, schemas = official_prompt.load_official(lock)
+                prompts_for = lambda db: official_prompt.prompt_set(template, schemas, db)  # noqa: E731
+                config["official_prompt"] = {"template_sha256": official_prompt.TEMPLATE_SHA256,
+                                             "schema_sha256": official_prompt.SCHEMA_SHA256_POSTGRESQL,
+                                             "check_script_sha256": official_prompt.SCRIPT_SHA256,
+                                             "extraction": "last ```sql block"}
             catalogs = {db: catalog.load(db, tables[db]) for db in sorted({it.db_id for it in chosen})}
             config["semantic_sha256"] = {db: hashlib.sha256(catalog.path_for(db).read_bytes()).hexdigest()[:16]
                                          for db in catalogs}
-            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs)
+            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for)
             config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
                            if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
             predictor = pipeline_predictor(pipes)
+        if args.resume and llm:
+            mismatch = resume_mismatch(store.config(args.resume) or {}, config)
+            if mismatch:
+                raise SystemExit(f"--resume with different settings, refused: {mismatch}")
         rid, metric = run(chosen, args.mode, ex, predictor, store, config_name=args.config or args.mode,
                           config=config, subset_spec=spec, dataset=lock["questions"], sha=sha,
                           resume=args.resume, progress=progress,
@@ -131,6 +151,14 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({k: v for k, v in metric.items() if k not in ("definitions", "by_db")}, ensure_ascii=False,
                      indent=1))
     return 0
+
+
+RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only")
+
+
+def resume_mismatch(stored: dict, now: dict) -> dict:
+    """Settings that must not change when a paused pipeline run is resumed: key -> (stored, now)."""
+    return {k: (stored.get(k), now.get(k)) for k in RESUME_KEYS if stored.get(k) != now.get(k)}
 
 
 def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def]
@@ -164,11 +192,12 @@ def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def
                     prior.cached_tokens += u.get("cached_tokens") or 0
                     prior.cost_usd += u["cost_usd"]
                     prior.max_call_usd = max(prior.max_call_usd, u["cost_usd"])
-    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior)
+    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior,
+                      offpeak_only=args.offpeak_only)
     llm.check()   # refuse to start when the carried-over spend already reaches a limit
     extra = {"llm_client": kind, "llm_model": client.model, "thinking": client.thinking,
              "price_per_mtok": price.as_dict(), "prices_read_on": row_read_on or prices["read_on"],
-             "budget_usd": args.budget_usd, "max_calls": llm.max_calls}
+             "budget_usd": args.budget_usd, "max_calls": llm.max_calls, "offpeak_only": args.offpeak_only}
     return llm, extra
 
 

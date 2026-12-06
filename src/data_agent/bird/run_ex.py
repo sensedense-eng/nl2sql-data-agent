@@ -107,14 +107,16 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
 
 
 def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables_by_db: dict[str, tuple[str, ...]],
-                   catalogs: dict[str, Any]) -> dict[str, "Pipeline"]:
+                   catalogs: dict[str, Any], prompts_for: Callable[[str], Any] | None = None
+                   ) -> dict[str, "Pipeline"]:
     """One Pipeline per database: its catalog (English CREATE TABLE text), its guard policy, the shared
     bird_ro executor and the English prompt set."""
     from data_agent.agent.pipeline import Pipeline
     from data_agent.sql.generator import BIRD
 
     return {db: Pipeline(settings, catalogs[db], llm=llm, recorder=recorder, source="eval",
-                         policy=bird_policy(db, tables_by_db), executor=executor, prompts=BIRD)
+                         policy=bird_policy(db, tables_by_db), executor=executor,
+                         prompts=prompts_for(db) if prompts_for else BIRD)
             for db in sorted(catalogs)}
 
 
