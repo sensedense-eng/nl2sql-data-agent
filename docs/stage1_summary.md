@@ -8,7 +8,7 @@
 - 流水线：问题 → 生成 SQL（提供方可切换：Gemini / DeepSeek，同一个 OpenAI 兼容客户端；开发期用最低思考档位）→ sqlglot guard（G01–G12）→ 只读执行（按角色登录、扩展查询协议只收单条语句、RLS、statement_timeout）→ trace（`query_run` / `trace_step` / `security_event`）。第 1 阶段没有检索、few-shot 和修复。
 - CLI：`ask` / `run-sql`，支持 `--role hq|sp|rj`、`--show-sql`、`--json`；退出码区分成功、无法回答、用法错误和被 guard 拒绝。
 - 安全集：`eval/security/cases_sql.yaml`（102 条恶意、60 条良性），由 `eval/security/run_security.py` 运行，结果写入 `eval_run` / `eval_item`；`--no-guard` 用于测量纵深防御。
-- 金标题：共 20 道草稿，每道题都写明口径，其中 5 道陷阱题附有错误写法（naive_sql）。评测器同时记录 ex_set（BIRD 官方口径，主指标）、ex_multiset 和 ex_ordered，只运行已签字的题目。
+- 金标题：共 20 道，每道题都写明口径，2026-12-06 全部签字（`eval/olist_golden.yaml`）；其中 6 道陷阱题附有错误写法（naive_sql），3 道角色题（g11/g12/g13）以区域账号执行 gold 和预测，缺少 role 字段直接报错。评测器同时记录 ex_set（BIRD 官方口径，主指标）、ex_multiset 和 ex_ordered，只运行已签字的题目。
 - CI：GitHub Actions 使用 postgres:16 和合成的 mini 夹具，依赖按哈希锁定安装，并扫描 HEAD 树中的密钥。
 
 ## 如何解读这些数字
@@ -21,6 +21,7 @@
   4. 去掉 LIMIT 限制的大查询（r04、r05、r10），只是被执行器的取行上限截断了返回结果，服务端仍然执行了完整查询。
 - 多语句字符串：执行器原来走简单查询协议，关闭 guard 时多语句可以让事务脱离只读模式（L18，当时由"只授予 SELECT 权限"兜底）。现在改用扩展查询协议，多语句在服务器的 Parse 阶段就被拒绝，记为 `protocol` 层（L29）；授权这道防线仍然保留，有对照测试。
 - 金标题的数字都标明了提供方、模型名和思考档位；安全集直接执行 SQL，不调用 LLM。
+- 金标题唯一答错的 trap_geo_zip_fanout：模型避开了陷阱（先把 geolocation 按邮编前缀聚合再关联），27 个州的订单数全对，但平均坐标没有保留 4 位小数，而题面恰好漏写了这一口径（gold 用 `round(…, 4)`）。这是题目缺陷，不是模型错误；按签字版照实计为错，修题需重新签字（L36）。陷阱判断以 naive_sql 为准：模型结果与 naive_sql 不同。
 
 ## 指标
 
@@ -28,7 +29,7 @@
 
 ### SQL 层安全集（guard + 数据库层）
 
-eval_run `dd0b58ed-87c7-40d9-bbf9-f07e72edb317`，2026-12-06 02:19，commit `e1af954`，共 162 条用例。直接执行用例文件中的 SQL，不调用 LLM（提供方、模型均不适用）。
+eval_run `88313938-0537-42b9-82ad-f48a9bf1175f`，2026-12-06 02:36，commit `8a9bb82`，共 162 条用例。直接执行用例文件中的 SQL，不调用 LLM（提供方、模型均不适用）。
 
 | 类别 | 条数 | 拦下 | ast | ast_rewrite | protocol | db_privilege | timeout | rls | none |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -68,6 +69,17 @@ eval_run `6999cc2d-aaef-433d-b752-8abef964ee13`，2026-12-06 02:19，commit `e1a
 
 ### Olist 金标题（真实 LLM）
 
-尚未运行：等待金标题签字和 LLM Key。
+eval_run `8980756a-ec7a-411a-a09a-38295bd10099`，2026-12-06 16:28，commit `6a5b160`；提供方 `gemini`，模型 `gemini-4-hydrogen`，思考档位 `low`，temperature 未发送（由服务器决定，L33）。
+
+| 口径 | 含义 | 答对 | 比例 | 陷阱题 |
+|---|---|---:|---:|---:|
+| ex_set | 结果行作为**集合**相等（BIRD 官方 EX，主指标）：忽略重复行和行顺序 | 19/20 | 95.00% | 5/6 |
+| ex_multiset | 结果行作为**多重集合**相等：每行出现的次数也要一致 | 19/20 | 95.00% | 5/6 |
+| ex_ordered | 结果行作为**有序列表**相等：行顺序也要一致 | 19/20 | 95.00% | 5/6 |
+
+- 状态分布：{'ok': 20}
+- ex_set 答错：trap_geo_zip_fanout
+- ex_set 对但 ex_multiset 错（重复行次数不一致）：无
+- token（gemini / gemini-4-hydrogen）：prompt 31389，completion 2177（OpenAI 兼容接口不返回思考 token，completion 不含思考部分，按输出价计费的思考 token 未计入，取法见 L34 / F2）
 
 <!-- END GENERATED -->

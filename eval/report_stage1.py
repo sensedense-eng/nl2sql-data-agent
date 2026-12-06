@@ -78,7 +78,9 @@ def golden_section(row) -> list[str]:
                   f"- ex_set 答错：{', '.join(m['wrong']) or '无'}",
                   f"- ex_set 对但 ex_multiset 错（重复行次数不一致）：{', '.join(m['set_not_multiset']) or '无'}",
                   f"- token（{provider} / {model}）：prompt {usage.get('prompt_tokens')}，"
-                  f"completion {usage.get('completion_tokens')}", ""]
+                  f"completion {usage.get('completion_tokens')}"
+                  + ("（OpenAI 兼容接口不返回思考 token，completion 不含思考部分，按输出价计费的思考 token 未计入，"
+                     "取法见 L34 / F2）" if provider == "gemini" else ""), ""]
 
 
 def render() -> str:
