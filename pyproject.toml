@@ -29,4 +29,5 @@ addopts = "-m 'not llm' -ra"
 markers = [
     "integration: needs the local PostgreSQL set up by scripts/setup_db.ps1",
     "llm: calls the DeepSeek API (not run by default or in CI)",
+    "bird_full: needs the local BIRD import (scripts/setup_bird.ps1); not run in CI",
 ]

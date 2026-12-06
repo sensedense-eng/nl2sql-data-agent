@@ -151,6 +151,16 @@ data/bird/
 3. **`set_config('search_path', '', false)`**：只影响导入会话，dump 中的对象全都写成 `public.` 限定名。
 4. **建在 `public` 中**：PG 16 的 `public` schema 属于 `pg_database_owner`，库的属主（计划中的 `bird_owner`）有权在里面建表，导入不需要超级用户。但**现有 guard 的 `FORBIDDEN_SCHEMAS` 包含 `public`**，BIRD 的表放在 public 里会被 G07 全部拦下，这是第 2 阶段需要你决策的问题之一（stage2_plan Q3）。
 
+### 3.1a 导入用副本（2026-12-06 生成）
+
+- **生成方式**：由 `scripts/prepare_bird_dump.py` 生成 `data/bird/import/BIRD_dev.noowner.sql`。
+- **大小和 sha256**：1,001,877,351 B，sha256 `4c48a53924ee294a83482e07050f746190cc6ca96b379ddde344afb9dd30dbdd`，已记入 `eval/bird/data_lock.json`。
+- **删除的内容**：只删掉了第 35 行到第 2,073 行之间的 99 行 `ALTER TABLE public.<t> OWNER TO xiaolongli;`。
+- **核对**：
+  - 用独立的 `grep -v` 对原文件做同样的删除，得到的结果与副本逐字节相同（`cmp`）；
+  - 对副本重新扫描：危险语句 0 条，`OWNER TO` 0 条；
+  - 其余语句计数和 75 张表的 COPY 行数（共 3,898,114 行）都与原文件相同。
+
 ### 3.2 表说明 CSV（`database_description`）
 
 75 个文件，与 75 张表一一对应：

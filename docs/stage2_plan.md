@@ -77,6 +77,26 @@
 
 7. **需要你运行的脚本**：只有 `setup_bird.ps1`，`setup_db.ps1` 不需要重跑。到时我会提前告诉你。
 
+### T1 实现说明（2026-12-06）
+
+- **超级用户不连接 bird 库**：
+  - 判断进度只读 `postgres` 库中的 `pg_database`（库是否存在、有没有完成标记）；
+  - 库里 public 是否已有表，由 bird_owner 自己查。
+- **可以重跑，从不删除**：
+  - 库不存在：执行超级用户的第 1、2 件事，然后导入，再做收尾；
+  - public 为空：导入失败时 `--single-transaction` 会整体回滚，所以重跑会重新导入；
+  - public 已有 75 张表但没有完成标记：只做收尾；
+  - 已有完成标记：只验收。
+  - 如果 bird_owner 已经是 NOLOGIN 而导入还没完成，脚本停下，交给你决定，不会自动恢复登录。
+- **bird_owner 设为 INHERIT**（agent 账号是 NOINHERIT）：bird_owner 没有被授予任何角色成员身份。它作为库的属主，是通过隐式的 `pg_database_owner` 角色获得 public schema 的属主权限的。设为 INHERIT 是为了避免 NOINHERIT 影响这条权限路径。
+- **数据库 locale 为 `C`**，与 olist 和 agent_meta 相同。
+  - **排序**：官方的 dump 来自 macOS 上的 PG 14；macOS 的 UTF-8 排序规则基本按码点排序，与 `C` 一致。10 道 gold 自己也写了 `COLLATE "C"`。
+  - **大小写转换**：`C` 下 `lower()` / `upper()` 只转换 ASCII 字符，可能与官方环境不同。自检时统计用到这些函数、且数据中含非 ASCII 字符的题目。
+- **psql 调用方式**：
+  - **环境变量**：子进程的环境中去掉所有 `PG*` 变量，只放 bird_owner 的密码，超级用户密码不会传给 psql；
+  - **输出**：`-o` 指向空设备，屏蔽 24 条 `setval` 的结果输出；
+  - **已验证**：在本机用 agent_hq 验证过这种调用方式：正常时退出码为 0，出错时 `ON_ERROR_STOP` 使退出码为 3。
+
 ## 测试清单
 
 规则：

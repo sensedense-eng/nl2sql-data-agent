@@ -49,4 +49,4 @@ jobs:
         run: python scripts/setup_db.py --data-dir "$DATA_AGENT_DATA_DIR"
 
       - name: Tests (no LLM calls)
-        run: python -m pytest -m "not llm" -ra
+        run: python -m pytest -m "not llm and not bird_full" -ra  # no BIRD data in CI (stage2_plan)
