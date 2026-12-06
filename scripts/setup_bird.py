@@ -120,7 +120,8 @@ def owner_conninfo(host: str, port: int, password: str) -> dict:
 def run_import(psql: str, path: Path, host: str, port: int, password: str) -> None:
     """psql as bird_owner; the superuser password is not in the child's environment."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PG")}
-    env.update(PGPASSWORD=password, PGCLIENTENCODING="UTF8")
+    env["PGPASSWORD"] = password  # bird_owner's, from .env
+    env["PGCLIENTENCODING"] = "UTF8"
     cmd = [psql, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-h", host, "-p", str(port),
            "-U", OWNER, "-d", "bird", "-o", os.devnull, "-f", str(path)]
     log(f"importing {path.name} as {OWNER} (psql -X ON_ERROR_STOP=1 --single-transaction) ...")
@@ -146,12 +147,12 @@ def post_import(owner: dict) -> None:
 
 
 # ---------------------------------------------------------------- verification (no superuser)
-def verify_import(host: str, port: int, reader_password: str, lock: dict, *, slow: bool = True) -> list[str]:
+def verify_import(host: str, port: int, reader_pw: str, lock: dict, *, slow: bool = True) -> list[str]:
     """Checks as bird_ro plus catalog reads anyone may do. Returns lines of evidence; raises VerifyError."""
     rows = expected_rows(lock)
     out: list[str] = []
     problems: list[str] = []
-    with psycopg.connect(host=host, port=port, user=READER, password=reader_password, dbname="bird",
+    with psycopg.connect(host=host, port=port, user=READER, password=reader_pw, dbname="bird",
                          autocommit=True) as conn:
         cur = conn.cursor()
         sp = cur.execute("SHOW search_path").fetchone()[0]
