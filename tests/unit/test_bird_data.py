@@ -78,8 +78,10 @@ def test_decode_csv_fallback():
 def test_column_descriptions(tmp_path):
     rel = "minidev_2024/MINIDEV/dev_databases/shop/database_description/Orders.csv"
     raw = (b"\xef\xbb\xbforiginal_column_name,column_name,column_description,data_format,value_description\n"
-           b"OrderID ,order id,the  order id ,integer,\nStatus,,status,text,\"open\nclosed\"\n,,,,\n")
+           b"OrderID ,order id,the  order id ,integer,\nStatus,,status,text,\"open\nclosed\"\n,,,,\n"
+           b"A4,number of inhabitants,,integer,\nA5,  ,,integer,\nA6,branch,branch,text,\n")
     lock = make(tmp_path, [item(0)], csvs={rel: raw})
     desc, enc = column_descriptions("shop", lock, tmp_path)
-    assert desc == {"orders": {"orderid": "the order id", "status": "status (values: open closed)"}}
+    assert desc == {"orders": {"orderid": "the order id", "status": "status (values: open closed)",
+                               "a4": "number of inhabitants", "a5": "", "a6": "branch"}}
     assert enc == {"orders": "utf-8-sig"}

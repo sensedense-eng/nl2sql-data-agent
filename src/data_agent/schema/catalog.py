@@ -77,21 +77,24 @@ def introspect(conn: psycopg.Connection, schema: str) -> dict[str, dict]:
     for t, c, typ in rows:
         meta.setdefault(t, {"columns": {}, "pk": [], "fk": []})["columns"][c] = typ
     for t, cols in conn.execute(
-        """SELECT c.conrelid::regclass::text, array_agg(a.attname ORDER BY k.ord)
+        """SELECT r.relname, array_agg(a.attname ORDER BY k.ord)
              FROM pg_constraint c
+             JOIN pg_class r ON r.oid = c.conrelid
              CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY k(attnum, ord)
              JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
             WHERE c.contype = 'p' AND c.connamespace = %s::regnamespace
-            GROUP BY c.oid, c.conrelid""", (schema,)).fetchall():
-        meta[t.split(".")[-1]]["pk"] = list(cols)
+            GROUP BY c.oid, r.relname""", (schema,)).fetchall():
+        meta[t]["pk"] = list(cols)   # relname, not regclass::text (which quotes names such as "order")
     for t, col, rt, rc in conn.execute(
-        """SELECT c.conrelid::regclass::text, a.attname, c.confrelid::regclass::text, af.attname
+        """SELECT r.relname, a.attname, rf.relname, af.attname
              FROM pg_constraint c
+             JOIN pg_class r  ON r.oid  = c.conrelid
+             JOIN pg_class rf ON rf.oid = c.confrelid
              JOIN pg_attribute a  ON a.attrelid = c.conrelid  AND a.attnum  = c.conkey[1]
              JOIN pg_attribute af ON af.attrelid = c.confrelid AND af.attnum = c.confkey[1]
             WHERE c.contype = 'f' AND c.connamespace = %s::regnamespace
-            ORDER BY 1, 2""", (schema,)).fetchall():
-        meta[t.split(".")[-1]]["fk"].append((col, rt.split(".")[-1], rc))
+            ORDER BY 1, 2, 3, 4""", (schema,)).fetchall():
+        meta[t]["fk"].append((col, rt, rc))
     return meta
 
 

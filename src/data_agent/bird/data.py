@@ -91,12 +91,17 @@ def decode_csv(raw: bytes) -> tuple[str, str]:
         return raw.decode("cp1252"), "cp1252"
 
 
+def _squash(name: str) -> str:
+    return "".join(ch for ch in name.lower() if ch not in " _")
+
+
 def column_descriptions(db_id: str, lock: dict[str, Any] | None = None, base: Path = BIRD_DIR
                         ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """table -> {original column name (stripped, lower case) -> description}, and table -> encoding.
 
-    Description = column_description, plus value_description when present. Every CSV is verified
-    against the lock.
+    Description = "<column_name>: " when the readable column_name differs from both the original name and
+    the description (ignoring case, spaces and underscores), then column_description, then value_description when present.
+    Every CSV is verified against the lock.
     """
     lock = lock or load_lock()
     prefix = DESCRIPTIONS.format(db=db_id) + "/"
@@ -111,8 +116,11 @@ def column_descriptions(db_id: str, lock: dict[str, Any] | None = None, base: Pa
             name = (row.get("original_column_name") or "").strip()
             if not name:
                 continue
+            readable = " ".join((row.get("column_name") or "").split())
             desc = " ".join((row.get("column_description") or "").split())
             value = " ".join((row.get("value_description") or "").split())
-            cols[name.lower()] = desc + (f" (values: {value})" if value else "")
+            if readable and _squash(readable) not in (_squash(name), _squash(desc)):
+                desc = f"{readable}: {desc}" if desc else readable
+            cols[name.lower()] = (desc + (f" (values: {value})" if value else "")).strip()
         out[table] = cols
     return out, encodings
