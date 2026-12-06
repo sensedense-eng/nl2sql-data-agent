@@ -229,6 +229,34 @@
 - CI 中增加一个步骤：用 postgres:16 服务容器的超级用户执行 `40_bird_bootstrap.sql`（建 bird_owner 和 bird 库）。合成 dump 再走同一套 prepare、导入和验收流程，这样 setup 脚本本身也在 CI 中得到测试。
 - 顺带处理 F5：push 触发只限 main；`PGUSER` 挪到建库那一步；升级 checkout 和 setup-python，消除 Node.js 20 弃用提示。这些属于第 2 阶段的 CI 改动，放在同一个 PR 里。
 
+### T12 实现说明（2026-12-07）
+
+- **合成小库**：`tests/fixtures/bird_mini/`，由 `scripts/make_bird_mini.py` 确定性生成（`--check` 会核对提交的文件与重新生成的结果逐字节相同）。
+  - **规模**：2 个库（shop_mini、league_mini），6 张表，38 行，12 道题。
+  - **目录结构**：与真实数据相同，dump 也用 pg_dump 的纯文本格式。
+  - **锁文件**：有自己的 `data_lock.json`。
+  - **不取自 BIRD**：单元测试核对表名、库名和文件哈希都与真实锁文件不重合。生成时 `client` 这个表名与 BIRD financial 库重名，已改为 `patron`。
+- **同一条导入路径**：CI 把 `DATA_AGENT_BIRD_DIR` 和 `DATA_AGENT_BIRD_LOCK` 指向合成小库，依次执行：
+  1. `prepare_bird_dump.py`：扫描 dump，删掉 6 行 OWNER TO；
+  2. `setup_bird.py`：超级用户只做那三件事，以 bird_owner 用 psql 导入，以 bird_ro 验收（包括 35 秒超时检查），最后把 bird_owner 设为 NOLOGIN；
+  3. 两次自检的命令行；
+  4. 测试。
+  - **为此做的代码改动**：去掉了脚本中写死的 `superhero` 表名，dump 的文件名和属主改为从锁文件读取。
+- **EX 规则的测试**：`tests/integration/test_bird_mini.py` 在真实 PostgreSQL 的取值上逐条验证 bird_notes §5：
+  - **比较规则**：行顺序、重复行、列顺序、列名、Decimal 与 float、`2.00 == 2.0`、`True == 1`、NULL、空结果；
+  - **失败分类**：pred_error、pred_rejected、pred_timeout、pred_truncated、gold_error。
+  - **自检结果**：自检 1 和自检 2 都是 11/11，剔除第 10 题；这题故意除以零，用来覆盖 gold 失败的剔除。
+- **本地预演**：在 scratchpad 里临时 `initdb` 了一个 PostgreSQL 集群（端口 55432），跑了一遍 CI 的全部步骤，测试 **819 passed**。
+  - **没有改动的东西**：没有动你的 PostgreSQL 服务；`.env` 前后逐字节相同；集群用完已停止并删除。
+  - **预演中发现并修正的问题**：
+    - **测试工具的缺陷**：`tests/conftest.py` 只读 `.env`，不像 `load_settings` 那样让环境变量优先，所以端口被覆盖时，部分测试会连到真实库。CI 中 `.env` 的端口恰好相同，所以一直没有暴露。已改为环境变量优先。
+    - **用例本身写错**：合成数据的均值 109.875 能被二进制浮点数精确表示，Python 中 `Decimal('109.875') == 109.875` 为真，测不出 float 与 Decimal 的差别。已把数据改为均值 109.87625，与真实错题 168、419 的情形一致。
+- **F5 一并处理**：
+  - push 触发只限 main；
+  - `PGUSER` 只出现在两个需要超级用户的步骤中；
+  - checkout 升到 v7.0.1，setup-python 升到 v7.1.0，都改用 node24，仍按 commit SHA 锁定。SHA 用 `gh api` 从 tag 解析得到，并核对过所用的输入项仍然存在。
+  - **还没在 GitHub 上跑过**：要等 push 之后，push 由你确认。
+
 ## 需要你决策的问题
 
 | # | 问题 | 建议 |

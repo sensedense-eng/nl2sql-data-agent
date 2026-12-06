@@ -5,12 +5,12 @@ import hashlib
 
 import pytest
 
-from data_agent.bird.lock import LockError, load_lock, verify
+from data_agent.bird.lock import REAL_LOCK_PATH, LockError, load_lock, verify
 from setup_bird import expected_rows
 
 
 def test_lock_shape():
-    lock = load_lock()
+    lock = load_lock(REAL_LOCK_PATH)    # the committed lock, also when CI points LOCK_PATH at the fixture
     assert lock["sources"]["hf"]["commit"] == "5b256b5a9c17478f06ed6912612e9a14d17065c8"
     assert lock["questions"] in lock["files"]
     for rel, e in lock["files"].items():

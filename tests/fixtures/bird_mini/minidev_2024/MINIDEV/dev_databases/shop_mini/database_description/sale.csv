@@ -1,0 +1,6 @@
+﻿original_column_name,column_name,column_description,data_format,value_description
+sale_id,sale id,the sale id of the sale,integer,
+patron_id,patron id,the patron id of the sale,integer,
+amount,amount,the amount of the sale,numeric,
+weight,weight,the weight of the sale,double,
+sold_on,sold on,the sold on of the sale,date,

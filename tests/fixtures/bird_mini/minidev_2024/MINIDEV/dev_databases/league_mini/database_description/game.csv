@@ -1,0 +1,7 @@
+original_column_name,column_name,column_description,data_format,value_description
+game_id,game id,the game id of the game,integer,
+home_id,home id,the home id of the game,integer,
+away_id,away id,the away id of the game,integer,
+home_goals,home goals,the home goals of the game,integer,
+away_goals,away goals,the away goals of the game,integer,
+played_on,played on,the played on of the game,date,

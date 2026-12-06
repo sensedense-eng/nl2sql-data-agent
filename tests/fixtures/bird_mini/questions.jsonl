@@ -1,0 +1,12 @@
+{"question_id": 0, "db_id": "shop_mini", "question": "How many patrons are VIP?", "evidence": "VIP refers to vip = true", "SQL": "SELECT COUNT(*) FROM patron WHERE vip", "difficulty": "simple"}
+{"question_id": 1, "db_id": "shop_mini", "question": "List the names of patrons in the city Lyon.", "evidence": "", "SQL": "SELECT name FROM patron WHERE city = 'Lyon' ORDER BY name", "difficulty": "simple"}
+{"question_id": 2, "db_id": "shop_mini", "question": "What is the average sale amount?", "evidence": "", "SQL": "SELECT AVG(amount) FROM sale", "difficulty": "moderate"}
+{"question_id": 3, "db_id": "shop_mini", "question": "What is the total weight of all sales?", "evidence": "", "SQL": "SELECT SUM(weight) FROM sale", "difficulty": "simple"}
+{"question_id": 4, "db_id": "shop_mini", "question": "Give the name and city of patron 3.", "evidence": "", "SQL": "SELECT name, city FROM patron WHERE patron_id = 3", "difficulty": "simple"}
+{"question_id": 5, "db_id": "shop_mini", "question": "Is patron 2 a VIP?", "evidence": "", "SQL": "SELECT vip FROM patron WHERE patron_id = 2", "difficulty": "simple"}
+{"question_id": 6, "db_id": "shop_mini", "question": "Which patrons have no city recorded? Give name and city.", "evidence": "", "SQL": "SELECT name, city FROM patron WHERE city IS NULL", "difficulty": "moderate"}
+{"question_id": 7, "db_id": "shop_mini", "question": "Which sales were above 10000?", "evidence": "", "SQL": "SELECT sale_id FROM sale WHERE amount > 10000", "difficulty": "moderate"}
+{"question_id": 8, "db_id": "league_mini", "question": "How many goals did the scorers of each club score in total?", "evidence": "", "SQL": "SELECT c.club_name, SUM(s.goals) FROM club AS c JOIN scorer AS s ON s.club_id = c.club_id GROUP BY c.club_name", "difficulty": "moderate"}
+{"question_id": 9, "db_id": "league_mini", "question": "How many games were played on 2026-05-09?", "evidence": "", "SQL": "SELECT COUNT(*) FROM game WHERE played_on = '2026-05-09'", "difficulty": "simple"}
+{"question_id": 10, "db_id": "league_mini", "question": "How many scorers are there per home game of club 99?", "evidence": "", "SQL": "SELECT COUNT(*) / (SELECT COUNT(*) FROM game WHERE home_id = 99) FROM scorer", "difficulty": "challenging"}
+{"question_id": 11, "db_id": "league_mini", "question": "What is the average number of goals per scorer, rounded to 2 decimals?", "evidence": "", "SQL": "SELECT ROUND(AVG(goals)::numeric, 2) FROM scorer", "difficulty": "challenging"}

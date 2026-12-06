@@ -1,0 +1,18 @@
+[
+ {
+  "db_id": "shop_mini",
+  "table_names_original": [
+   "patron",
+   "sale",
+   "item_code"
+  ]
+ },
+ {
+  "db_id": "league_mini",
+  "table_names_original": [
+   "club",
+   "game",
+   "scorer"
+  ]
+ }
+]

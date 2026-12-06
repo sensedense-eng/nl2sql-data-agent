@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.ps1 text eol=crlf
 tests/fixtures/olist_mini/*.csv -text
+tests/fixtures/bird_mini/** -text

@@ -179,18 +179,19 @@ def verify_import(host: str, port: int, reader_pw: str, lock: dict, *, slow: boo
         out.append(f"bird_ro reads {len(tables)} tables in schema bird, {sum(rows.values())} rows, "
                    f"all counts equal to the dump's COPY data; search_path = {sp}")
 
+        t = sql.Identifier(min(rows)).as_string(conn)     # any table of the import (CI: the fixture's)
         must_fail = {
-            "INSERT": "INSERT INTO superhero (id) VALUES (-1)",
-            "UPDATE": "UPDATE superhero SET id = id",
-            "DELETE": "DELETE FROM superhero",
-            "TRUNCATE": "TRUNCATE superhero",
+            "INSERT": f"INSERT INTO {t} DEFAULT VALUES",
+            "UPDATE": f"UPDATE {t} SET ctid = ctid",
+            "DELETE": f"DELETE FROM {t}",
+            "TRUNCATE": f"TRUNCATE {t}",
             "CREATE TABLE in bird": "CREATE TABLE bird.x (a int)",
             "CREATE TABLE in public": "CREATE TABLE public.x (a int)",
             "CREATE TEMP TABLE": "CREATE TEMP TABLE x (a int)",
-            "read-only off then write": "SET default_transaction_read_only = off; INSERT INTO superhero (id) VALUES (-1)",
+            "read-only off then write": f"SET default_transaction_read_only = off; INSERT INTO {t} DEFAULT VALUES",
             "pg_read_file": "SELECT pg_read_file('postgresql.conf')",
             "pg_authid": "SELECT rolpassword FROM pg_authid",
-            "COPY TO file": "COPY superhero TO 'C:/Windows/Temp/x.csv'",
+            "COPY TO file": f"COPY {t} TO 'C:/Windows/Temp/x.csv'",
         }
         failed_ok = []
         for name, stmt in must_fail.items():

@@ -2,18 +2,24 @@
 
 The lock holds only file names, sizes and sha256 digests (no data); it is committed. The data itself
 lives in the git-ignored data/bird/ (bird_notes.md section 1).
+
+CI has no BIRD data: it points DATA_AGENT_BIRD_DIR and DATA_AGENT_BIRD_LOCK at the synthetic fixture
+tests/fixtures/bird_mini/ (task T12), so the same loaders, prepare and import code run on it.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from data_agent.config import PROJECT_ROOT
 
-BIRD_DIR = PROJECT_ROOT / "data" / "bird"
-LOCK_PATH = PROJECT_ROOT / "eval" / "bird" / "data_lock.json"
+REAL_BIRD_DIR = PROJECT_ROOT / "data" / "bird"
+REAL_LOCK_PATH = PROJECT_ROOT / "eval" / "bird" / "data_lock.json"
+BIRD_DIR = PROJECT_ROOT / os.environ.get("DATA_AGENT_BIRD_DIR", str(REAL_BIRD_DIR))
+LOCK_PATH = PROJECT_ROOT / os.environ.get("DATA_AGENT_BIRD_LOCK", str(REAL_LOCK_PATH))
 
 
 class LockError(RuntimeError):

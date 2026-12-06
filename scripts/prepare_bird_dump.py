@@ -90,14 +90,19 @@ def main() -> int:
     ap.add_argument("--record", action="store_true", help="record the copy's sha256 and row counts in the lock")
     args = ap.parse_args()
     lock = load_lock()
-    src = verify(SOURCE, lock=lock)
+    imp = lock.get("import", {})
+    source = imp.get("source", SOURCE)                    # the CI fixture names its own dump (T12)
+    owner = imp.get("removed_owner_to", {}).get("owner", OWNER)
+    expected = imp.get("removed_owner_to", {}).get("count", EXPECTED_REMOVED)
+    src = verify(source, lock=lock)
     dst = BIRD_DIR / OUTPUT
-    report = prepare(src, dst)
+    report = prepare(src, dst, owner=owner, expected_removed=expected)
     (BIRD_DIR / REPORT).write_text(json.dumps(report, indent=1), encoding="utf-8")
     entry = lock["files"].get(OUTPUT)
     if args.record:
         lock["files"][OUTPUT] = {"bytes": report["output_bytes"], "sha256": report["output_sha256"]}
-        lock["import"] = {"removed_owner_to": report["removed_owner_to"], "copy_rows": report["copy_rows"],
+        lock["import"] = {**({"source": source} if source != SOURCE else {}),
+                          "removed_owner_to": report["removed_owner_to"], "copy_rows": report["copy_rows"],
                           "copy_rows_total": report["copy_rows_total"]}
         LOCK_PATH.write_text(json.dumps(lock, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"recorded {OUTPUT} in {LOCK_PATH.name}")
