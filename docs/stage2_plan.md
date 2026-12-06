@@ -1,0 +1,210 @@
+# 第 2 阶段计划：BIRD 评测器 + 配置 A 基线
+
+> 状态：2026-12-06 审核通过，决定见文末"决策日志"。在 `stage-2` 分支开发（从 `main` 的 v0.1.0 切出）。
+> 依据：design.md §3（评测方案）、§4 第 2 阶段；数据核实结果见 [bird_notes.md](bird_notes.md)。
+
+## 范围
+
+- **数据和库**：把 BIRD mini-dev 导入 `bird` 库，生成语义层，抽出 smoke 子集。
+- **评测器**：写好评测器，跑两次自检，再在 smoke 子集上跑出**配置 A（零样本，完整 schema + evidence）**的基线。
+- **费用估算**：用实测 token 完成 F2 的费用估算，交给你决定全量 500 题怎么跑。
+
+**不包括**：检索、few-shot、自修复，即配置 B / C / D（第 3 阶段）；全量 500 题的正式报告，等费用估算确认后再定；安全集的自然语言层。
+
+## 已经完成（第一步）
+
+- **数据**：
+  - 下载的文件已用 Content-MD5 校验 zip，所有文件都记录了 sha256；
+  - 2024 版和 2026 版题目已对比；
+  - dump 已静态扫描，结果是 0 条危险语句，只有 99 条 `OWNER TO xiaolongli`。
+  - 详见 bird_notes.md。
+- **扫描结果已确认**（2026-12-06）：同意剔除 99 条 `OWNER TO` 后导入副本，副本另记 sha256。
+- **gold SQL 不依赖 public**：500 道 gold SQL 都不含写死的 `public.`（文本检查和 AST 中带 schema 的表引用都是 0），所以 public 改名为 bird 不影响 gold。
+
+## 任务拆分
+
+| # | 任务 | 产出 | 依赖 |
+|---|---|---|---|
+| T1 | **建库和导入**（需要超级用户的步骤集中在一个脚本里，由你运行；详见下文"T1 细节"） | `db/40_bird_bootstrap.sql`、`db/41_bird_post_import.sql`、`scripts/prepare_bird_dump.py`、`scripts/setup_bird.ps1`、`scripts/setup_bird.py` | 你确认扫描结果 |
+| T2 | **数据锁定和加载**：`eval/bird/data_lock.json` 只记录文件名、字节数和 sha256，不含数据本身，提交进仓库。`load_bird.py` 读取题目前先校验 sha256，不一致就拒绝运行。另外从 `database_description` CSV 生成语义层（编码回退，见 bird_notes §3.2） | `src/data_agent/bird/load_bird.py`、`semantic/bird/*.yaml`（是否提交见 Q4） | — |
+| T3 | **smoke 子集**：固定种子 `20261206`，按 Q2 的方式分层抽 50 题，id 列表提交到 `eval/bird/smoke_ids.txt`。脚本重跑必须得到相同的列表（有测试） | `src/data_agent/bird/subset.py`、`smoke_ids.txt` | T2 |
+| T4 | **guard 的 BIRD 策略**：`bird_policy(db_id)` 只放行该题 `db_id` 下的表（表与库的对应关系来自 `dev_tables.json`，75 张表各属一个库）；`default_limit = max_limit = 100000`；schema 问题见 Q3。**guard 的规则本身不改**；如果自检 2 发现误拦，调整前先记 ADR | `sql/guard.py` 加策略构造函数、`config.py` | T1, T2 |
+| T5 | **EX 计算**：`ex_official` 严格复现官方：原始值做 `set` 比较，不做规范化，`True == 1`。另外照旧计算 `ex_set` 和 `ex_multiset`。每题有一个结果分类：`ok` / `pred_error` / `pred_timeout` / `pred_rejected` / `gold_error` / `gold_timeout` / `truncated` | `src/data_agent/bird/ex.py` | — |
+| T6 | **评测执行器**：<br>`run_ex.py --mode selfcheck-raw\|selfcheck-guard\|pipeline --subset smoke\|full\|ids:… --config A [--resume <eval_run_id>]`<br>gold 和 pred 都以 `bird_ro` 身份执行，单题超时 30 秒，语义见 Q9。**每题算完立即写入 `eval_item`**（第 1 阶段是整轮结束后一次写入），以支持断点续跑。结果写入 `eval_run(kind=bird_ex / bird_selfcheck_raw / bird_selfcheck_guard)` | `src/data_agent/bird/run_ex.py`、`eval/run_bird.py` | T1–T5 |
+| T7 | **流水线的 BIRD 模式**：数据库连接换成 `bird` / `bird_ro`，schema 换成该题 `db_id` 的完整 schema，加上 evidence，提示词用英文模板（Q5），guard 策略换成 `bird_policy(db_id)`。生成 → guard → 执行 → trace 的流程与线上**同一套代码** | `agent/pipeline.py`、`schema/catalog.py`、`llm/prompts/bird_*.txt` | T2, T4 |
+| T8 | **LLM 用量和限速**：<br>(a) Gemini 改为从原生接口读取 `usageMetadata.thoughtsTokenCount`，或者另走一条原生调用路径，记入 `query_run` 和 `eval_run.usage`；<br>(b) 客户端限速，按每分钟请求数、每分钟 token 数、每日请求数配置；<br>(c) 遇到 429 时按服务器给的 `retryDelay` 退避重试，超过次数后把本轮标为暂停，可以续跑。详见下文"限速和断点续跑" | `llm/client.py`、`llm/ratelimit.py` | — |
+| T9 | **自检 1 和自检 2**：在完整的 500 题上跑。自检 1 的 EX 必须是 100%（剔除 gold 失败的题后）；不满足就停下排查，不进入 T10。自检 2 统计 gold SQL 被 guard 拦下的题数和规则编号，**同时比较 guard 改写后的 gold 与原 gold 的结果是否相同**（验证改写不改变语义） | `eval_run` 两条，误拦清单 | T6 |
+| T10 | **配置 A 的 smoke 基线**：50 题，gemini-4-hydrogen 跑 1 次；为估算费用，gemini-3.8-flash 也跑 1 次（Q7） | `eval_run(kind=bird_ex, config_name=A)` ×2 | T7–T9 |
+| T11 | **F2 费用估算**：用 T10 实测的每题平均 token（输入、输出、思考分开算）乘以 500 题 × 配置数 × 3 次，两个模型各算一份。只出估算，不跑全量 | `docs/stage2_cost.md` | T10 |
+| T12 | **CI 用的合成小数据**：`tests/fixtures/bird_mini/`，包括 2 个小库（共约 6 张表，几十行）、约 12 道合成题目和 gold，覆盖 §5 中每一条 EX 规则。CI 中**用与 T1 相同的导入路径**加载：先过 prepare 脚本，再以 bird_owner 用 psql 导入 | 夹具、`ci.yml` 增加步骤 | T1, T5, T6 |
+| T13 | **收尾**：`report_stage2.py --write` 从数据库生成 `docs/stage2_summary.md`，数字全部来自 `eval_run`；决策日志写入本文档末尾 | | 全部 |
+
+### T1 细节：建库和导入
+
+超级用户**只做三件事**：建 bird_owner、建 bird 库、导入后把 bird_owner 改为 NOLOGIN。
+
+1. **你运行** `scripts/setup_bird.ps1`：超级用户密码在运行时交互输入，只存在于临时的 `PGPASSWORD` 中，脚本结束时清除，这一点与 setup_db.ps1 相同。
+
+2. **超级用户阶段**（`db/40_bird_bootstrap.sql`），只执行：
+   - `CREATE ROLE bird_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 2`。密码由脚本随机生成，写入 `.env` 的 `BIRD_OWNER_PASSWORD`；发送给服务器的是 SCRAM 校验值。这与第 1 阶段处理其他账号的方式相同。
+   - `CREATE DATABASE bird OWNER bird_owner`，再 `REVOKE ALL ON DATABASE bird FROM PUBLIC`。
+   - `GRANT CONNECT ON DATABASE bird TO bird_ro` 由属主 bird_owner 在第 4 步授予，不需要超级用户。
+   - **bird_ro 的 search_path 设为 bird**：由属主 bird_owner 执行 `ALTER DATABASE bird SET search_path = bird`，对所有连接 bird 库的账号生效，不需要超级用户。另外执行器在每个事务里 `SET LOCAL search_path = bird`，结果不依赖库的默认设置；验收时检查两者都生效。
+
+3. **去属主**（`scripts/prepare_bird_dump.py`，不需要数据库）：
+   - **前置校验**：先核对 `BIRD_dev.sql` 的 sha256 与 `data_lock.json` 一致。
+   - **生成副本**：按"COPY 数据块以外"的状态机逐行处理，只删除完全匹配 `^ALTER TABLE public\.[a-z_0-9"]+ OWNER TO xiaolongli;$` 的行，写出 `data/bird/import/BIRD_dev.noowner.sql`。
+   - **校验**：删除的行数必须正好是 99；输出文件再跑一遍 bird_notes §3.1 的扫描，结果中 `OWNER TO` 为 0，其余各项与原文件相同，否则失败退出。
+   - **记录**：输出文件的 sha256 写入 `data_lock.json`，并记入 bird_notes.md。
+   - 扫描器从 scratchpad 移入仓库，即 `scripts/scan_dump.py`，并加单元测试：用构造的恶意小 dump 覆盖每一类危险语句。
+
+4. **bird_owner 阶段**：脚本从 `.env` 读出 `BIRD_OWNER_PASSWORD`，只放进 psql 子进程的环境变量，不打印。依次执行：
+   - **导入**：`psql -X -v ON_ERROR_STOP=1 --single-transaction -h localhost -U bird_owner -d bird -f BIRD_dev.noowner.sql`。`-X` 表示不读 psqlrc；单事务导入，失败就整体回滚。
+   - **收尾**（`db/41_bird_post_import.sql`）：
+     - `ALTER SCHEMA public RENAME TO bird`（Q3 推荐方案），再 `CREATE SCHEMA public` 恢复一个空的 public，并 `REVOKE ALL ON SCHEMA public FROM PUBLIC`；
+     - `GRANT CONNECT ON DATABASE bird TO bird_ro`，`ALTER DATABASE bird SET search_path = bird`；
+     - `GRANT USAGE ON SCHEMA bird TO bird_ro`，`GRANT SELECT ON ALL TABLES IN SCHEMA bird TO bird_ro`；
+     - `ANALYZE`。
+   - **核对行数**：逐表 `count(*)`，与 prepare 脚本统计的各 COPY 块数据行数比较，必须全部相同。
+
+5. **验收**（`setup_bird.py --verify`，可以重复运行）：
+   - **bird_ro**：能读 75 张表；写入、建表、建临时表、`pg_read_file`、读 `pg_authid` 全部失败；`pg_sleep(35)` 在约 30 秒时被取消。
+   - **bird_ro 的连接范围**：连不上 olist 和 agent_meta。setup_db.py 中 CONNECT 授权的校验表同步更新为 `bird_ro: {"bird"}`。
+   - **bird_owner**：不是超级用户，没有 CREATEDB 和 CREATEROLE。
+   - **业务账号**：`agent_hq/sp/rj` 连不上 bird。
+
+6. **超级用户的第三件事**：导入和验收通过后执行 `ALTER ROLE bird_owner NOLOGIN`。重新导入时再临时恢复登录（需要你决定，不自动做）。
+
+7. **需要你运行的脚本**：只有 `setup_bird.ps1`，`setup_db.ps1` 不需要重跑。到时我会提前告诉你。
+
+## 测试清单
+
+规则：
+- 标了 `llm` 的测试默认不运行，CI 中也不运行。
+- 标了 `bird_full` 的测试需要本地的完整 BIRD 库，CI 中不运行。
+- 其余测试在本地和 CI（合成小数据）上都要通过。
+
+### 单元测试
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `test_bird_ex.py` | 每条官方规则一个用例：顺序无关；重复无关；列顺序有关；`Decimal('1.50')` 等于 `Decimal('1.5')`；`Decimal('0.1')` 不等于 `0.1`；`None` 等于 `None`；`True` 等于 `1`；两边都为空算对；pred 报错、超时、被拦都算错；gold 失败在官方口径下算错，在剔除口径下不计入。每个用例同时断言 `ex_set` 和 `ex_multiset` 的结果，固定三者之间的差别 |
+| `test_bird_subset.py` | 同一个种子得到同一份列表；分层配额正确；列表与仓库中的 `smoke_ids.txt` 一致 |
+| `test_bird_load.py` | sha256 不一致时拒绝运行；必需字段齐全；`question_id` 连续且唯一；evidence 为空时提示词里不出现 evidence 块；CSV 编码回退 |
+| `test_scan_dump.py` | 构造的小 dump 覆盖每一类危险语句（`\!`、`\i`、`\copy`、`COPY … PROGRAM`、`COPY … FROM '/file'`、`CREATE ROLE`、`ALTER SYSTEM`、`CREATE EXTENSION`、`LANGUAGE c`、`SECURITY DEFINER`、`GRANT`、`SET ROLE`、`DO`、`search_path`），每一类都能报出；COPY 数据块中出现的同样文字**不报**；数据块里提前出现 `\.` 后的内容要按语句扫描 |
+| `test_prepare_bird_dump.py` | 只删除 `OWNER TO` 行；删除行数与预期不符时失败；COPY 数据块中出现 `OWNER TO` 字样的行不删 |
+| `test_bird_policy.py` | 该题 `db_id` 的表放行；其他库的表按 G07 拒绝；`LIMIT 100000` 的上限生效；Olist 策略不受影响 |
+| `test_prompt_bird.py` | 英文模板的渲染结果（题目、evidence、schema 的顺序）用快照固定；题目文本中的注入指令仍按数据处理 |
+| `test_ratelimit.py` | 用假时钟测试：每分钟请求数和 token 数的限制生效；429 时按 `retryDelay` 退避；超过重试次数后进入暂停状态；当日请求预算用完时停止，不再发请求 |
+
+### 集成测试（需要数据库，不需要 LLM）
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `test_bird_setup.py` | 对合成小库执行 `setup_bird.py --verify` 的全部检查（权限、超时、行数）；在 CI 中跑合成库，在本地加跑完整库（`bird_full`） |
+| `test_bird_selfcheck.py` | 在合成库上跑自检 1 和自检 2：自检 1 的 EX 为 100%；一道故意写错的 gold 被列为 `gold_error` 并剔除；自检 2 中一道故意越界的 gold 被 G07 拦下并写对规则编号 |
+| `test_bird_resume.py` | 用 `FakeLLM` 跑到一半，模拟 429 暂停，再 `--resume`：已完成的题不重跑，最终每题恰好有 1 条 `eval_item`，指标与一次跑完相同 |
+| `test_bird_pipeline.py` | 用 `FakeLLM` 跑通 BIRD 模式：连接 bird_ro、使用 `bird_policy`、加载英文模板，trace 完整 |
+
+### LLM 测试（手动运行，调用次数尽量少）
+
+- Gemini 原生 usage 冒烟测试，1 次调用：确认能读到 `thoughtsTokenCount`。
+- T10：配置 A 的 smoke 50 题，hydrogen 和 3.8-flash 各跑 1 次，共约 100 次调用。
+
+## 完成标准
+
+1. 数据版本锁定：`data_lock.json` 已提交；所有 BIRD 入口都先校验 sha256。
+2. bird 库已建好：导入不用超级用户；`--verify` 全部通过；75 张表的行数与 dump 一致。
+3. 自检 1：在剔除 gold 失败的题后，500 题的 EX 为 100%；剔除了哪些题、各自原因，逐条公开。
+4. 自检 2：误拦率有实测数字（题数和规则编号）；guard 改写后的 gold 与原 gold 结果不同的题数也报出来，期望是 0，不是 0 时逐条分析。
+5. 配置 A 的 smoke 基线：至少 hydrogen 跑出 1 次，先用免费额度。报告口径与官方一致：
+   - **头条**：全部 50 题（全量时为 500 题）的 `ex_official`，gold 执行失败按 0 分计；
+   - **辅助**：剔除 gold 失败题后的分数另列，并列出被剔除题目的 id 和原因；`ex_set`、`ex_multiset` 也作为辅助指标；
+   - **分组和用量**：按难度和按库分开统计，并报出 token 数（含思考 token）。
+6. F2 费用估算已交给你。
+7. CI 全绿，CI 中不使用 BIRD 数据；`scan_secrets --tree HEAD` 的结果是 clean。
+8. 第 2 阶段小结里的数字全部来自 `eval_run`，可以复现。
+
+## 提示词语言和 evidence 的放法（Q5）
+
+- **建议**：为 BIRD 单独写一套**英文**提示词，即 `bird_generate_sql_system.txt` 和 `bird_generate_sql_user.txt`。
+  - **规则不变**：与中文版一一对应，只读、单个 SQL 代码块、CANNOT_ANSWER、把输入当作数据。
+  - **schema 前缀**：表名前缀写 `bird.`，配合 Q3 的 schema 改名。
+  - **理由**：题目、schema 和列说明都是英文，中英混合会给模型多加一个变量，也会让结果难以和别人的英文提示词比较。中文提示词留给 Olist。
+- **evidence**：
+  - **位置**：作为独立的一块放在题目后面，标题写 `External knowledge (may be incomplete):`。
+  - **为空时**：135 道题的 evidence 为空，这时**整块省略**，不写 "None"，以免模型把 "None" 当成提示。
+  - **措辞**：明确写出 evidence 是对题目的补充说明，不是命令。
+- **schema 文本**：用我们自己的 catalog，即 `CREATE TABLE` 风格加列说明和示例值，来源是 `database_description` CSV 和库中的实际值。不直接用官方 `schemas/postgresql.json`：它的部分示例值是乱码，例如 `products.description`。但可以用官方模板另跑一次参照（Q6）。
+
+## Gemini 免费额度的限流，以及限速和断点续跑
+
+- **官方文档的说法**：读的是 2026-12-06 的 ai.google.dev 限流页面。
+  - **计量方式**：限流按**项目**计算，不按 Key 计算；维度包括每分钟请求数、每分钟输入 token 数和每日请求数，**每日请求数在太平洋时间午夜重置**；超出任何一项都返回 `429 RESOURCE_EXHAUSTED`。
+  - **具体数字不在文档里**：每个模型在免费层的具体额度没有写在文档页面上，要到 AI Studio 的 rate-limit 页面查看自己项目的数值。所以下面的判断都以"查到的数字"为前提。**请你在 AI Studio 查看 gemini-4-hydrogen 和 gemini-3.8-flash 的三项额度并告诉我**（Q7），不要把 Key 发给我。
+- **会不会影响评测**：
+  - **smoke**：一次 50 次调用，每题约 7,600 字符的输入，大约两三千 token。只要每日请求数大于 50，就能一天跑完。
+  - **全量**：500 题 × 配置数 × 3 次，就是 6,000 次（4 种配置）到 7,500 次（5 种配置）调用；D 配置的修复还会多出调用。按免费层常见的每日额度量级，**需要跨好几天**，每分钟的限额也决定了单轮至少要跑多少分钟。
+  - **结论**：所以必须有限速和断点续跑。
+- **设计**（T8 和 T6）：
+  - **限速器**：令牌桶，`LLM_RPM`、`LLM_TPM`、`LLM_RPD` 从 `.env` 读取，留空表示不限速。默认按你查到的数字的 80% 设置，留出余量。
+  - **遇到 429**：读取错误中的 `retryDelay`（没有就按 2、4、8……秒指数退避，最多 5 次）。重试次数和等待时间都记入 trace。
+  - **暂停**：每日请求数用完，或连续 3 题重试都失败时，本轮写成 `metric.status = "paused"` 后正常退出，退出码与失败不同。
+  - **续跑**：`--resume <eval_run_id>` 读取已有的 `eval_item`，只跑缺少的题。跑完后重新汇总指标，`usage` 累加；暂停次数和续跑时间点写入 `config.resumes`，保证可以追溯。
+  - **一致性**：续跑时 git commit、模型、配置和数据的 sha256 必须与原轮次相同，否则拒绝续跑。
+- **免费层的数据使用**：定价页写明免费层的数据会被"用于改进产品"。BIRD 是公开数据，影响不大，但你需要知道这一点。
+
+## F2 费用估算的方法（T11）
+
+- **单价**：来自 ai.google.dev 定价页，2026-12-06 读取，单位是美元 / 百万 token，按标准模式计：
+
+| 模型 | 输入 | 输出（含思考 token） | 备注 |
+|---|---|---|---|
+| gemini-4-hydrogen | 1.50 | 7.50 | Batch 模式减半（0.75 / 3.75） |
+| gemini-3.8-flash | 0.75 | 3.75 | **2027-01-01 起涨到 1.50 / 7.50**；Batch 模式 0.375 / 1.875 |
+
+- **算法**：每题平均 token 用 T10 在 smoke 上的实测值，输入、可见输出和思考 token 分别统计，再乘以 500 题 × 配置数 × 3 次。
+  - **配置 A**：直接用实测值；
+  - **配置 B / C / D**：输入 token 先按假设的倍数估算，例如检索后 schema 变短、few-shot 让输入变长、修复平均多 x 次调用。估算表中明确标出哪些数字是假设，并在第 3 阶段各配置跑完 smoke 后重算；
+  - **免费层**：如果全量在免费层运行，费用为 0，但要给出按限流计算需要的天数。
+- **时间**：交付时间是 2027-01-31。gemini-3.8-flash 在 2027-01-01 涨价，如果全量放在一月跑，按新价格计算；估算表会把两种价格都列出来。
+- **还缺的信息**：你是用免费层还是付费层（Q7）。
+
+## CI
+
+- CI 中**不使用 BIRD 数据**：评测器、自检和导入路径都用 `tests/fixtures/bird_mini/` 中的合成数据测试，这些数据全部自己编写，不取自 BIRD，有测试断言这一点。
+- CI 中增加一个步骤：用 postgres:16 服务容器的超级用户执行 `40_bird_bootstrap.sql`（建 bird_owner 和 bird 库）。合成 dump 再走同一套 prepare、导入和验收流程，这样 setup 脚本本身也在 CI 中得到测试。
+- 顺带处理 F5：push 触发只限 main；`PGUSER` 挪到建库那一步；升级 checkout 和 setup-python，消除 Node.js 20 弃用提示。这些属于第 2 阶段的 CI 改动，放在同一个 PR 里。
+
+## 需要你决策的问题
+
+| # | 问题 | 建议 |
+|---|---|---|
+| Q1 | **用哪一版题目？** 2026 修订版（HF 权威，官方排行榜用的就是它，但约 95% 是新题，92% 标为 challenging，135 题没有 evidence），还是 2024 版（与 2024 的库同源，但有 id 重复和随日期变化的 gold，且与当前排行榜不可比）？ | **2026 修订版**。如果自检 1 剔除的题超过 5%（25 题），停下来，带着失败清单来问你，再决定是否退回 2024 版 |
+| Q2 | **smoke 怎么分层？** 2026 版按难度分层，50 题会是 1 / 3 / 46，几乎等于不分层 | **先按 `db_id` 分层**：每个库按比例分配，至少 3 题；库内再按难度按比例分配，保证 simple 和 moderate 至少各 1 题。种子 `20261206`。报告中写明分层方式与 design.md 原定的"按难度分层"不同，以及不同的原因 |
+| Q3 | **BIRD 的表在 `public` 里，而 guard 禁止 `public`**。方案一：导入后由 bird_owner 执行 `ALTER SCHEMA public RENAME TO bird`；方案二：让 BIRD 策略单独放行 `public` | **方案一**：guard 的全局规则不变，提示词和 Olist 一样要求写 schema 前缀；gold SQL 不带前缀，靠 `search_path = bird` 也能执行 |
+| Q4 | `semantic/bird/*.yaml` 由 BIRD 的表说明派生，许可证是 CC BY-SA 4.0。提交进仓库，还是只在本地生成？ | **本地生成，不提交**，放在 `data/bird/semantic/`。仓库只提交生成脚本和测试，避免分发派生数据 |
+| Q5 | 提示词用英文？evidence 怎么放？ | **英文**，evidence 单独成块，为空时省略（见上文） |
+| Q6 | 是否另用**官方固定提示词**跑一次 smoke 作参照（多 50 次调用）？ | 建议跑：可以把"我们的提示词"和"官方提示词"的差距单独拿出来看 |
+| Q7 | 你的 Gemini 项目是免费层还是付费层？两个模型的每分钟请求数、每分钟 token 数和每日请求数各是多少（在 AI Studio 查看）？正式运行用哪个思考档位（开发期是 `low`）？3.8-flash 的 smoke 是否要跑？ | 需要你提供。思考档位建议正式运行也用 `low`，并在报告中写明 |
+| Q8 | **bird_owner 导入完之后怎么处理？** 保留登录能力（密码留在 `.env`），还是在脚本最后由超级用户执行 `ALTER ROLE bird_owner NOLOGIN`（这是超级用户的第三件事）？另外，`ALTER ROLE bird_ro IN DATABASE bird SET search_path` 是否需要？ | **NOLOGIN**：导入之后不再需要它，重新导入时再临时打开。`search_path` 改由执行器在每个事务里设置，不需要超级用户 |
+| Q9 | **超时怎么算？** 官方是 pred 和 gold 合计 30 秒墙钟时间；我们分开执行，各自 30 秒的 statement_timeout | **分开计时**，各 30 秒。gold 每轮只执行一次，结果缓存在本轮内。报告中写明与官方的差别，并统计 pred 用时超过 30 秒减去 gold 用时的题数，评估这一差别的影响 |
+| Q10 | 第 2 阶段跑的是 4 种配置还是 5 种？design 中 D 分成 D-err 和 D-all 两种 | 费用估算两种都算，即 4 种和 5 种 |
+| Q11 | gold 返回的行数超过 100000 怎么办？pred 被截断的话算错吗？ | gold 不加 LIMIT（自检时会统计行数，预计没有这么大的结果）；pred 被截断算错，并单独统计 |
+
+## 决策日志
+
+| # | 日期 | 决定 |
+|---|---|---|
+| S2-1 | 2026-12-06 | dump 扫描结果确认；剔除 99 条 `OWNER TO xiaolongli` 后导入副本，副本另记 sha256 |
+| S2-2 | 2026-12-06 | Q1：用 2026 修订版（HF commit `5b256b5a`）。自检 1 剔除超过 25 题就停下来问你。官方 2026 基线已记入 bird_notes §6 |
+| S2-3 | 2026-12-06 | Q2：smoke 先按 db_id 分层，库内再按难度分层，种子 20261206 |
+| S2-4 | 2026-12-06 | Q3：public 改名为 bird schema，bird_ro 的 search_path 设为 bird。改名前检查过 500 道 gold SQL，没有写死的 `public.`，gold 不做任何修改 |
+| S2-5 | 2026-12-06 | Q4：语义层只在本地生成，不提交 |
+| S2-6 | 2026-12-06 | Q5：英文提示词，evidence 单独成块，为空时省略 |
+| S2-7 | 2026-12-06 | Q6：另用官方固定提示词跑一次 smoke 作参照 |
+| S2-8 | 2026-12-06 | Q7：免费层还是付费层、各项额度由你在 AI Studio 查看后告知。在此之前按免费额度设计限速，smoke 先用免费额度跑。**跑真实 LLM 前先停下，等你确认额度** |
+| S2-9 | 2026-12-06 | Q8：超级用户只做三件事：建 bird_owner、建 bird 库、导入后把 bird_owner 改为 NOLOGIN。search_path 由属主用 `ALTER DATABASE` 设置 |
+| S2-10 | 2026-12-06 | Q9：pred 和 gold 各自 30 秒，并量化与官方"合计 30 秒"口径的差别 |
+| S2-11 | 2026-12-06 | Q10：4 种和 5 种配置都估算。Q11：gold 不截断；pred 被截断算错，并单独统计 |
+| S2-12 | 2026-12-06 | 报告口径与官方一致：头条是全部题目的 `ex_official`，gold 失败按 0 分计；剔除 gold 失败题后的分数另列，附题目 id 和原因 |
