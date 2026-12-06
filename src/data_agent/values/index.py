@@ -11,8 +11,11 @@ Matching, in order of preference (a value is reported with the best tier it reac
     1 exact     the value's word sequence equals the candidate's
     2 contains  the candidate's word sequence occurs inside the value's word sequence
                 (words split on non-alphanumerics; all-digit words compared without leading zeros)
-    3 fuzzy     single-word candidates of >= fuzzy_min_len characters that hit nothing in tiers 1-2:
-                index words with character-trigram similarity >= fuzzy_threshold, then as tier 2
+    3 fuzzy     OFF by default (PARAMS["fuzzy"], decision S3-5). Single-word candidates of >= fuzzy_min_len
+                characters that hit nothing in tiers 1-2: index words with character-trigram similarity
+                >= fuzzy_threshold, then as tier 2
+A candidate that matches too widely (discrimination filter, decision S3-6: more than max_candidate_columns
+columns, or more than max_value_share of one column's distinct values) is not used at all.
 Words are casefolded, accent-stripped (NFKD) and whitespace-collapsed on both sides.
 """
 from __future__ import annotations
@@ -41,9 +44,15 @@ PARAMS: dict[str, Any] = {
     "max_ngram": 3,
     "min_candidate_chars": 3,
     "min_number_digits": 4,
+    "fuzzy": False,             # tier 3 off (decision S3-5); code and tests kept
     "fuzzy_min_len": 5,
     "fuzzy_threshold": 0.8,
     "min_coverage": 0.33,       # contains / fuzzy: the candidate must be >= 1/3 of the value's words
+    # discrimination filter (S3-6), chosen on the smoke grid: a candidate whose partial hits fall in more
+    # than 3 columns is not used for them. The value-share rule exists but is off: multi-value columns
+    # (a code inside many "A, B" values) are exactly what partial hits are for.
+    "max_candidate_columns": 3,
+    "max_value_share": None,
     "max_candidates_listed": 3,
 }
 
@@ -203,29 +212,64 @@ class ValueIndex:
                         out.append(k)
         return sorted(out)
 
-    def match(self, cands: list[Candidate], p: dict[str, Any] = PARAMS) -> dict[tuple[int, int], tuple[int, Candidate]]:
-        """(column, value) -> (best tier, candidate that gave it). Longer candidates win ties."""
-        best: dict[tuple[int, int], tuple[int, Candidate]] = {}
+    def candidate_hits(self, c: Candidate, p: dict[str, Any] = PARAMS) -> dict[tuple[int, int], int]:
+        """(column, value) -> tier for one candidate, after the coverage rule (contains / fuzzy hits must
+        cover >= min_coverage of the value's words)."""
+        hits: dict[tuple[int, int], int] = {}
+        ex = self._exact.get(c.keys, [])
+        # same keys but different written digits ('0123' for 123) still rank as exact; the block notes the
+        # question's form (ValueHints._line)
+        for h in ex:
+            hits[h] = 1
+        for h in self._contains(c.keys) - set(ex):
+            hits[h] = 2
+        if (p["fuzzy"] and not hits and len(c.keys) == 1 and not c.keys[0].startswith("#")
+                and len(c.keys[0]) >= p["fuzzy_min_len"]):
+            for w in self._fuzzy_words(c.keys[0], p["fuzzy_threshold"]):
+                for h in self._contains((w,)):
+                    hits.setdefault(h, 3)
+        return {h: t for h, t in hits.items()
+                if t == 1 or len(c.keys) / len(self._vkeys[h]) >= p["min_coverage"]}
 
-        def add(hits: set[tuple[int, int]] | list[tuple[int, int]], tier: int, c: Candidate) -> None:
-            for h in hits:
+    def undiscriminating(self, hits: dict[tuple[int, int], int], p: dict[str, Any] = PARAMS) -> str | None:
+        """Why a candidate's partial (contains / fuzzy) hits say too little to be used, or None. Generic
+        discrimination filter (decision S3-6): they fall in more than max_candidate_columns columns, or cover
+        more than max_value_share of the distinct values of some column. Exact hits (the whole value) are
+        neither counted nor dropped: a word equal to a value is specific even when it also occurs inside
+        values of many other columns."""
+        cols: dict[int, int] = defaultdict(int)
+        for (ci, _), tier in hits.items():
+            if tier > 1:
+                cols[ci] += 1
+        k = p.get("max_candidate_columns")
+        if k is not None and len(cols) > k:
+            return f"{len(cols)} columns"
+        r = p.get("max_value_share")
+        if r is not None:
+            for ci, n in cols.items():
+                share = n / len(self.columns[ci].values)
+                if share > r:
+                    return f"{share:.0%} of {self.columns[ci].table}.{self.columns[ci].column}"
+        return None
+
+    def match(self, cands: list[Candidate], p: dict[str, Any] = PARAMS,
+              dropped: dict[str, str] | None = None) -> dict[tuple[int, int], tuple[int, Candidate]]:
+        """(column, value) -> (best tier, candidate that gave it). Longer candidates win ties. Candidates the
+        discrimination filter rejects are left out and, when `dropped` is given, recorded there with why."""
+        best: dict[tuple[int, int], tuple[int, Candidate]] = {}
+        for c in cands:
+            hits = self.candidate_hits(c, p)
+            if not hits:
+                continue
+            why = self.undiscriminating(hits, p)
+            if why is not None:
+                if dropped is not None:
+                    dropped[c.text] = why
+                hits = {h: t for h, t in hits.items() if t == 1}
+            for h, tier in hits.items():
                 cur = best.get(h)
                 if cur is None or (tier, -len(c.text)) < (cur[0], -len(cur[1].text)):
                     best[h] = (tier, c)
-
-        for c in cands:
-            ex = self._exact.get(c.keys, [])
-            # same keys but different written digits ('0123' for 123) is reported as contains (tier 2), so the
-            # block notes the question's form
-            raw = tuple(c.text.split())
-            add([h for h in ex if tuple(words(self.columns[h[0]].values[h[1]])) == raw], 1, c)
-            add([h for h in ex if tuple(words(self.columns[h[0]].values[h[1]])) != raw], 2, c)
-            co = self._contains(c.keys) - set(ex)
-            add(co, 2, c)
-            if (not ex and not co and len(c.keys) == 1 and not c.keys[0].startswith("#")
-                    and len(c.keys[0]) >= p["fuzzy_min_len"]):
-                for w in self._fuzzy_words(c.keys[0], p["fuzzy_threshold"]):
-                    add(self._contains((w,)), 3, c)
         return best
 
     def value_keys(self, ci: int, vi: int) -> tuple[str, ...]:
@@ -288,9 +332,11 @@ class HintResult:
     candidates: list[str]
     columns: list[dict[str, Any]]        # every matched column, ranked; "shown" says which made the block
     chars: int = 0
+    dropped: dict[str, str] = field(default_factory=dict)   # candidate -> why the discrimination filter dropped it
 
     def trace(self) -> dict[str, Any]:
         return {"version": HINTS_VERSION, "chars": self.chars, "n_candidates": len(self.candidates),
+                "dropped_candidates": dict(list(self.dropped.items())[:30]),
                 "columns": self.columns[:30], "n_columns_matched": len(self.columns),
                 "n_columns_shown": sum(1 for c in self.columns if c["shown"])}
 
@@ -317,7 +363,8 @@ class ValueHints:
     def hint(self, question: str, evidence: str = "") -> HintResult:
         p = self.params
         cands = candidates(f"{question}\n{evidence}", p)
-        best = self.index.match(cands, p)
+        dropped: dict[str, str] = {}
+        best = self.index.match(cands, p, dropped)
         # hit: (tier, -coverage, -candidate length, -rows, value position, candidate). coverage = share of the
         # value's words the candidate accounts for; contains / fuzzy hits below min_coverage are dropped
         # (a common word inside long values, e.g. one word of a long name, says little about the filter value)
@@ -356,7 +403,7 @@ class ValueHints:
                              "n_values": len(hits), "candidates": cand_texts[:5], "values": shown_vals,
                              "shown": fits})
         block = (BLOCK_HEADER + "\n" + "\n".join(lines)) if lines else ""
-        return HintResult(block, [c.text for c in cands], out_cols, len(block))
+        return HintResult(block, [c.text for c in cands], out_cols, len(block), dropped)
 
     def _line(self, col: ColumnValues, vals: list[dict[str, Any]], per_cand: dict[str, int]) -> str:
         """'- t.c: 'v1' (n rows), ...' then, when more values matched than are shown, how many matched each
@@ -368,7 +415,7 @@ class ValueHints:
         total = sum(per_cand.values())
         if total > len(vals):
             tail = "; values matching " + ", ".join(f'"{c}": {n}' for c, n in top)
-        elif any(v["tier"] > 1 for v in vals):
+        elif any(v["tier"] > 1 or tuple(words(v["value"])) != tuple(v["candidate"].split()) for v in vals):
             tail = " [question has " + " / ".join(f'"{c}"' for c, _ in top) + "]"
         else:
             tail = ""

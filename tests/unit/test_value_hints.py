@@ -99,17 +99,20 @@ def test_leading_zero():
 
 def test_fuzzy_only_when_nothing_else_matched():
     ix = index(("city", "name", {"Lisbon": 5, "Lisboa Norte": 2}))
-    h = hint(ix, "orders shipped to Lisbonn", fuzzy_threshold=0.6)
+    h = hint(ix, "orders shipped to Lisbonn", fuzzy=True, fuzzy_threshold=0.6)
     assert h.columns and h.columns[0]["tier"] == 3 and h.columns[0]["values"][0]["value"] == "Lisbon"
-    h = hint(ix, "orders shipped to Lisbon", fuzzy_threshold=0.6)
+    h = hint(ix, "orders shipped to Lisbon", fuzzy=True, fuzzy_threshold=0.6)
     assert h.columns[0]["tier"] == 1 and all(v["tier"] == 1 for v in h.columns[0]["values"])
 
 
-def test_default_fuzzy_threshold_is_strict():
-    """pg_trgm-style similarity of a one-letter typo in a 6-letter word is about 0.67: the design's 0.8
-    does not fire on it (recorded in stage3_plan Q3-1)."""
+def test_fuzzy_is_off_by_default():
+    """Decision S3-5: tier 3 is off. Even when on, the design's 0.8 misses a one-letter typo in a
+    6-letter word (pg_trgm-style similarity about 0.67)."""
+    assert PARAMS["fuzzy"] is False
+    ix = index(("city", "name", {"Lisbon": 5}))
+    assert hint(ix, "orders to Lisbonn", fuzzy=True, fuzzy_threshold=0.6).block != ""
+    assert hint(ix, "orders to Lisbonn").block == ""
     assert 0.6 < similarity("lisbonn", "lisbon") < PARAMS["fuzzy_threshold"]
-    assert hint(index(("city", "name", {"Lisbon": 5})), "orders to Lisbonn").block == ""
 
 
 def test_fuzzy_needs_min_length():
@@ -131,6 +134,44 @@ def test_common_word_reports_count_per_candidate():
     assert line.endswith('; values matching "ruritania": 61')
 
 
+# ------------------------------------------------------------------------------------------ discrimination
+def test_partial_hits_of_a_widespread_word_are_dropped_but_exact_kept():
+    cols = [(f"t{i}", "c", {f"Big {i}": 5, f"Big {i} two": 1}) for i in range(4)] + [("u", "c", {"Big": 2})]
+    h = hint(index(*cols), "how big")
+    assert h.dropped == {"big": "4 columns"}
+    assert [(c["table"], [v["value"] for v in c["values"]]) for c in h.columns] == [("u", ["Big"])]
+    h = hint(index(*cols), "how big", max_candidate_columns=None)
+    assert len(h.columns) == 5
+
+
+def test_word_in_up_to_three_columns_is_kept():
+    cols = [(f"t{i}", "c", {f"Big {i}": 5}) for i in range(3)]
+    assert len(hint(index(*cols), "how big").columns) == 3
+
+
+def test_value_share_rule_is_off_by_default_and_works_when_set():
+    ix = index(("v", "tags", {"A1, B2": 4, "A1": 9, "C3, A1": 1, "D4": 1}))
+    assert PARAMS["max_value_share"] is None
+    assert len(hint(ix, "tag 'A1'").columns[0]["values"]) == 3            # multi-value forms shown
+    h = hint(ix, "tag 'A1'", max_value_share=0.3)
+    assert [v["value"] for v in h.columns[0]["values"]] == ["A1"] and "a1" in h.dropped
+
+
+def test_dropped_candidates_are_traced():
+    cols = [(f"t{i}", "c", {f"Big {i}": 5}) for i in range(5)]
+    assert hint(index(*cols), "how big").trace()["dropped_candidates"] == {"big": "5 columns"}
+
+
+def test_leading_zero_ranks_as_exact():
+    """A code written without its leading zero is an exact hit (not pushed below other exact hits) and the
+    line notes the question's form."""
+    ix = index(("site", "label", {"Closed": 50}), ("site", "code", {"0987654321": 1}))
+    h = hint(ix, "closed sites and site 987654321")
+    lines = h.block.splitlines()[1:]
+    assert lines[0] == "- site.code: '0987654321' (1 row) [question has \"987654321\"]"
+    assert h.columns[0]["tier"] == 1
+
+
 # ------------------------------------------------------------------------------------------ block limits
 def test_no_match_omits_block():
     assert hint(index(CITY), "total revenue last year").block == ""
@@ -148,7 +189,7 @@ def test_values_per_column_and_columns_cap():
 def test_block_char_cap():
     cols = [(f"table_{i}", "column_name", {("Qux " + "w" * 55): 1, ("Qux " + "v" * 55): 2, "Qux": 3})
             for i in range(8)]
-    h = hint(index(*cols), "about qux", block_chars=600)
+    h = hint(index(*cols), "about qux", block_chars=600, max_candidate_columns=None)
     assert 0 < len(h.block) <= 600
     assert sum(c["shown"] for c in h.columns) < 8
 
