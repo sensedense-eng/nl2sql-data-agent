@@ -29,7 +29,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 
 | # | 任务 | 内容 | 依赖 | 状态 |
 |---|---|---|---|---|
-| T1 | 校准（F2-1） | 官方提示词 + deepseek-flash 跑全量 500，与官方 62.20 对照；第 100 题设检查点 | — | 运行中 |
+| T1 | 校准（F2-1） | 官方提示词 + deepseek-flash 跑全量 500，与官方 62.20 对照；第 100 题设检查点 | — | 完成：有 guard 63.00%，无 guard 65.80%，费用 $1.169（`docs/calibration_deepseek.md`） |
 | T2 | A+V 实现 | 列值索引（BIRD 用 bird_ro；Olist 只索引未启用 RLS 的表）、匹配（精确、包含、模糊）、提示词块（约 400 token 上限）、trace 记录命中 | — | 进行中 |
 | T3 | A+V 测试 | 匹配单元测试；Olist 泄露测试（含阳性对照）；BIRD smoke 50 的离线召回率 | T2 | 进行中 |
 | T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较。**等你看完校准报告再跑** | T1、T3 | 等待 |
@@ -83,6 +83,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-5 | ~~模糊档阈值~~ | 已决定：关闭（S3-5） |
 | Q3-6 | ~~普通英文词的噪声~~ | 已决定：加区分度过滤（S3-6） |
 | Q3-7 | `translate()` 在名称白名单上，但 sqlglot 30.38 把它识别为 `Translate` 类，类白名单中没有这个类，所以实际被拒绝（校准第 217 题）。修正办法是在类白名单中加入 `Translate`，这是一次 guard 规则改动，需要 ADR | 修正。它与 S2-15 中 chr / string_to_array 的情况相同，属于"本意已放行、实现没有生效" |
+| Q3-8 | S3-8 把 `regexp_split_to_table` 加进了函数名称白名单，但这个白名单只在 SELECT/WHERE 等位置起作用；放在 `FROM` 中作为表函数时，G07 仍然拒绝（校准第 460 题，去掉 guard 后答对）。另外校准中还有 `regexp_match`（419、426、449）和 `regexp_split_to_array`（324）被 G08 拒绝，不在 S3-8 的范围内 | `regexp_split_to_table` 在 FROM 中放行（G07 只对这个函数开例外，需要 ADR），因为这才是 S3-8 本意中的常见用法。`regexp_match` 和 `regexp_split_to_array` 先不放开：依据只来自校准集，放开等于在校准集上调 guard |
 
 ## A+V 实现说明（2026-12-07）
 
@@ -224,6 +225,7 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
 - **对校准中被拦 7 道题的离线重判**（`scripts/bird_noguard_rescore.py`，用当前的 guard）：
   - **现在放行的 5 道**：62、72、77、93、130。其中 72、77、130 答对，62、93 执行了但结果不对。
   - **仍被拦的 2 道**：89（`regexp_matches`，没有放开）、146（`generate_series`，保持拒绝）。
+- **全量 500 题的结果**（2026-12-07 校准跑完后）：被拦的共 22 题，当前 guard 放行其中 12 题、7 题答对；明细见 `docs/calibration_deepseek.md`。上面 7 题的结论不变。
 - **新发现，没有改**：第 217 题的 `translate()` 被 G08 拦下。`translate` 本来在未知函数的名称白名单上，但 sqlglot 30.38 把它识别为 `Translate` 类，而类白名单中没有这个类，所以名称白名单对它不起作用。是否修正见 Q3-7。
 - **配对比较的前提**：两次运行在各自 commit 中的 `src/data_agent/sql/guard.py` 和 `src/data_agent/bird/policy.py`（BIRD 的 guard 策略）必须是同一个 git blob。如果不同，或者有一次运行是在工作区不干净时做的，`bird.compare.same_guard` 拒绝比较；`run_bird.py --compare-to` 和 `scripts/bird_compare.py` 都会经过这项检查，两个文件的 blob 写入报告。所以 DeepSeek 的配置 A 必须用新 guard 重跑一次，A+V 也用同一版 guard。
 - **备选，没有采用**：
