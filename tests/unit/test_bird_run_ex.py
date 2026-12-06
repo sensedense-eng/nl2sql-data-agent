@@ -67,6 +67,21 @@ def test_selfcheck_guard_reports_rule_and_rewrite():
     assert ("SELECT COUNT(*) FROM orders", 10_000_000, 30_000) in ex.calls      # gold raw, no LIMIT
 
 
+def test_filled_limit_counts_as_truncated():
+    """The guard adds LIMIT 100000, so a real executor returns exactly 100000 rows, never more."""
+    big = [(i,) for i in range(100_001)]
+
+    class Limited(FakeEx):
+        def run(self, query, *, max_rows=None, timeout_ms=None):
+            r = super().run(query, max_rows=max_rows, timeout_ms=timeout_ms)
+            if "LIMIT 100000" in query:
+                return ExecResult(True, r.columns, r.rows[:100_000])
+            return r
+    items = [BirdItem(0, "shop", "q", "", "SELECT id FROM orders", "simple")]
+    _, m, _, _ = go("selfcheck-guard", guard_predictor(TABLES), ex=Limited({"FROM orders": big}), items=items)
+    assert m["pred_truncated"] == ["0"] and m["correct"] == 0
+
+
 def test_truncated_pred_is_wrong():
     big = [(i,) for i in range(100_001)]
     items = [BirdItem(0, "shop", "q", "", "SELECT id FROM orders", "simple")]
@@ -97,7 +112,7 @@ def test_resume_skips_stored_items():
 
 
 def test_blocked_by_generation():
-    def gen_fail(item, ex):
+    def gen_fail(item, ex, eval_run_id):
         return Prediction(None, None, blocked_by="generation", message="no SQL in reply")
     _, m, store, _ = go("pipeline", gen_fail, items=ITEMS[:1])
     rec = store.runs[next(iter(store.runs))]["items"][0]

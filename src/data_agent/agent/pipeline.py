@@ -1,4 +1,9 @@
-"""Stage 1 pipeline: generate -> guard -> execute -> trace. No retrieval, few-shot or repair."""
+"""Stage 1 pipeline: generate -> guard -> execute -> trace. No retrieval, few-shot or repair.
+
+BIRD evaluation (stage 2, T7) runs the same code with three injections: an English prompt set
+(generator.BIRD) plus the item's evidence, the item's guard policy (bird.policy), and a fixed executor
+(Executor.for_bird: bird_ro on database bird). With a fixed executor the role is only a trace label.
+"""
 from __future__ import annotations
 
 import time
@@ -54,7 +59,8 @@ def load_catalog(settings: Settings, role: str) -> Catalog:
 class Pipeline:
     def __init__(self, settings: Settings, catalog: Catalog, *, llm: LLMClient | None = None,
                  recorder: TraceRecorder | None = None, source: str = "cli",
-                 policy: GuardPolicy | None = None):
+                 policy: GuardPolicy | None = None, executor: Executor | None = None,
+                 prompts: generator.PromptSet = generator.OLIST):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -64,6 +70,8 @@ class Pipeline:
             allowed_schema=catalog.schema, allowed_tables=frozenset(catalog.table_names),
             default_limit=settings.default_limit, max_limit=settings.max_limit)
         self._executors: dict[str, Executor] = {}
+        self._fixed_executor = executor      # not closed by close(): the caller owns it
+        self.prompts = prompts
         self._schema_text = catalog.render()
 
     def close(self) -> None:
@@ -77,24 +85,34 @@ class Pipeline:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def _check_role(self, role: str) -> None:
+        if self._fixed_executor is None:
+            resolve_role(role)   # refuses anything outside the app role mapping
+
     def _executor(self, role: str) -> Executor:
+        if self._fixed_executor is not None:
+            return self._fixed_executor
         if role not in self._executors:
             self._executors[role] = Executor.for_role(self.settings, role)
         return self._executors[role]
 
     def config_snapshot(self) -> dict[str, Any]:
         llm_model = getattr(self.llm, "model", None)
-        return {"stage": 1, "prompt_version": generator.PROMPT_VERSION,
+        return {"stage": 1, "prompt_version": self.prompts.version,
                 "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
                 "thinking": getattr(self.llm, "thinking", None),
                 "temperature": getattr(self.llm, "temperature", None), "retrieval": False, "fewshot": False,
                 "repair_on_error": False, "repair_on_empty": False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
-                "statement_timeout_ms": self.settings.statement_timeout_ms}
+                "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
+                                         else self.settings.statement_timeout_ms),
+                **({"database": self._fixed_executor.dbname, "account": self._fixed_executor.account}
+                   if self._fixed_executor else {})}
 
     # ------------------------------------------------------------------ public API
-    def ask(self, question: str, role: str, *, eval_run_id: uuid.UUID | None = None) -> RunResult:
-        resolve_role(role)
+    def ask(self, question: str, role: str, *, eval_run_id: uuid.UUID | None = None,
+            evidence: str = "") -> RunResult:
+        self._check_role(role)
         if self.llm is None:
             raise RuntimeError("Pipeline.ask needs an LLM client")
         run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot(),
@@ -102,15 +120,18 @@ class Pipeline:
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
         t0 = time.perf_counter()
         try:
-            gen = generator.generate(self.llm, question, self._schema_text)
+            gen = generator.generate(self.llm, question, self._schema_text, evidence=evidence,
+                                     prompts=self.prompts)
         except LLMError as e:
-            run.step("generate", input={"question": question}, error=str(e), duration_ms=_ms(t0))
+            run.step("generate", input={"question": question, "evidence": evidence or None}, error=str(e),
+                     duration_ms=_ms(t0))
             return self._finish(run, res, LLM_ERROR, "llm_error", str(e))
         resp, ext = gen.response, gen.extraction
         res.llm_provider = resp.provider
         res.llm_model, res.prompt_tokens, res.completion_tokens = resp.response_model, resp.prompt_tokens, resp.completion_tokens
         run.prompt_tokens, run.completion_tokens = resp.prompt_tokens, resp.completion_tokens
-        run.step("generate", input={"question": question, "prompt_version": generator.PROMPT_VERSION},
+        run.step("generate", input={"question": question, "evidence": evidence or None,
+                                    "prompt_version": self.prompts.version},
                  output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
                          "provider": resp.provider, "request_model": resp.request_model, "response_model": resp.response_model,
                          "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars, "reasoning_tokens": resp.reasoning_tokens,
@@ -126,7 +147,7 @@ class Pipeline:
 
     def run_sql(self, sql: str, role: str, *, use_guard: bool = True, eval_run_id: uuid.UUID | None = None) -> RunResult:
         """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
-        resolve_role(role)
+        self._check_role(role)
         run = RunTrace(source=self.source, role=role, question=None,
                        config={**self.config_snapshot(), "llm_provider": None, "llm_model": None, "thinking": None, "temperature": None,
                                "use_guard": use_guard},

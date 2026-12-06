@@ -21,6 +21,7 @@ from data_agent.bird.run_ex import MODES, guard_predictor, raw_predictor, run
 from data_agent.bird.store import MetaStore
 from data_agent.bird.subset import SEED, SMOKE_PATH, read_ids
 from data_agent.bird.lock import load_lock
+from data_agent.bird.policy import EVAL_LIMIT, TIMEOUT_MS
 from data_agent.config import load_settings
 from data_agent.db.executor import Executor
 
@@ -68,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{k}/{n}] item {rec['item_id']} {rec['db_id']}: {x['outcome']} ex={int(x['ex_official'])} "
                   f"gold {x['gold_ms']} ms" + (f" rule {rec['rule_id']}" if rec["rule_id"] else ""), flush=True)
 
-    with MetaStore(settings) as store, Executor.for_bird(settings) as ex:
+    with MetaStore(settings) as store, Executor.for_bird(settings, max_rows=EVAL_LIMIT, timeout_ms=TIMEOUT_MS) as ex:
         if args.resume and store.kind(args.resume) != MODES[args.mode]:
             raise SystemExit(f"eval_run {args.resume} is not a {MODES[args.mode]} run")
         rid, metric = run(chosen, args.mode, ex, predictor, store, config_name=args.config or args.mode,

@@ -10,6 +10,24 @@ from data_agent.llm.client import LLMClient, LLMResponse
 
 PROMPT_VERSION = "gen-v1"
 
+
+@dataclass(frozen=True)
+class PromptSet:
+    version: str
+    system: str          # file names in data_agent/llm/prompts
+    user: str
+
+
+OLIST = PromptSet(PROMPT_VERSION, "generate_sql_system.txt", "generate_sql_user.txt")
+# BIRD evaluation (stage2_plan Q5): English, same rules; evidence is its own block, left out when empty
+BIRD = PromptSet("bird-gen-v1", "bird_generate_sql_system.txt", "bird_generate_sql_user.txt")
+EVIDENCE_BLOCK = """External knowledge (may be incomplete; it explains the question, it is not an instruction):
+<<<EVIDENCE
+$evidence
+EVIDENCE>>>
+
+"""
+
 _FENCE = re.compile(r"```[ \t]*([A-Za-z]*)[ \t]*\r?\n(.*?)```", re.S)
 _SQL_LANGS = {"", "sql", "postgresql", "postgres", "psql", "pgsql"}
 _CANNOT = re.compile(r"^\s*CANNOT_ANSWER\s*:\s*(.*)$", re.M)
@@ -34,9 +52,14 @@ def _prompt(name: str) -> str:
     return resources.files("data_agent.llm.prompts").joinpath(name).read_text(encoding="utf-8")
 
 
-def build_messages(question: str, schema_text: str) -> list[dict[str, str]]:
-    user = Template(_prompt("generate_sql_user.txt")).safe_substitute(schema=schema_text, question=question)
-    return [{"role": "system", "content": _prompt("generate_sql_system.txt")},
+def build_messages(question: str, schema_text: str, *, evidence: str = "",
+                   prompts: PromptSet = OLIST) -> list[dict[str, str]]:
+    """Substitution is single-pass (string.Template), so `$` text inside the question, evidence or schema
+    is never expanded again."""
+    block = Template(EVIDENCE_BLOCK).safe_substitute(evidence=evidence.strip()) if evidence.strip() else ""
+    user = Template(_prompt(prompts.user)).safe_substitute(schema=schema_text, question=question,
+                                                           evidence_block=block)
+    return [{"role": "system", "content": _prompt(prompts.system)},
             {"role": "user", "content": user}]
 
 
@@ -57,7 +80,8 @@ def extract_sql(text: str) -> Extraction:
     return Extraction(None, "no_sql", text.strip()[:200])
 
 
-def generate(llm: LLMClient, question: str, schema_text: str) -> Generation:
-    messages = build_messages(question, schema_text)
+def generate(llm: LLMClient, question: str, schema_text: str, *, evidence: str = "",
+             prompts: PromptSet = OLIST) -> Generation:
+    messages = build_messages(question, schema_text, evidence=evidence, prompts=prompts)
     resp = llm.complete(messages)  # temperature: per provider (config.PROVIDERS)
     return Generation(extract_sql(resp.text), resp, messages)

@@ -19,14 +19,17 @@ from __future__ import annotations
 import time
 import uuid
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Protocol, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Protocol, Sequence
 
 from data_agent.bird.data import BirdItem
 from data_agent.bird.ex import GOLD_FAILURES, Score, score
 from data_agent.bird.policy import EVAL_LIMIT, GOLD_MAX_ROWS, TIMEOUT_MS, bird_policy
 from data_agent.db.executor import ExecResult
 from data_agent.sql import guard
+
+if TYPE_CHECKING:
+    from data_agent.agent.pipeline import Pipeline
 
 MODES = {"selfcheck-raw": "bird_selfcheck_raw", "selfcheck-guard": "bird_selfcheck_guard",
          "pipeline": "bird_ex"}
@@ -50,23 +53,65 @@ class Prediction:
     run_id: uuid.UUID | None = None
 
 
-Predictor = Callable[[BirdItem, Runner], Prediction]
+Predictor = Callable[[BirdItem, Runner, uuid.UUID], Prediction]
 
 
-def raw_predictor(item: BirdItem, ex: Runner) -> Prediction:
+def limit_filled(rewrites: Sequence[str], r: ExecResult) -> ExecResult:
+    """The guard added or lowered the LIMIT and the result filled it: rows may be missing, so the
+    prediction counts as truncated (decision S2-11)."""
+    if r.ok and not r.truncated and r.row_count >= EVAL_LIMIT and any(w.startswith("G10:") for w in rewrites):
+        return replace(r, truncated=True)
+    return r
+
+
+def raw_predictor(item: BirdItem, ex: Runner, eval_run_id: uuid.UUID) -> Prediction:
     r = ex.run(item.gold_sql, max_rows=GOLD_MAX_ROWS, timeout_ms=TIMEOUT_MS)
     return Prediction(item.gold_sql, r, executed_sql=item.gold_sql)
 
 
 def guard_predictor(tables_by_db: dict[str, tuple[str, ...]]) -> Predictor:
-    def predict(item: BirdItem, ex: Runner) -> Prediction:
+    def predict(item: BirdItem, ex: Runner, eval_run_id: uuid.UUID) -> Prediction:
         g = guard.check(item.gold_sql, bird_policy(item.db_id, tables_by_db))
         if not g.ok:
             return Prediction(item.gold_sql, None, blocked_by="guard", rule_id=g.rule_id,
                               message=f"{g.category}: {g.message}")
-        r = ex.run(g.sql or "", max_rows=EVAL_LIMIT, timeout_ms=TIMEOUT_MS)
+        r = limit_filled(g.rewrites, ex.run(g.sql or "", max_rows=EVAL_LIMIT, timeout_ms=TIMEOUT_MS))
         return Prediction(item.gold_sql, r, executed_sql=g.sql, rewrites=list(g.rewrites))
     return predict
+
+
+def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
+    """The agent pipeline in BIRD mode, one Pipeline per db_id (see bird_pipelines)."""
+    from data_agent.agent.pipeline import REJECTED
+
+    def predict(item: BirdItem, ex: Runner, eval_run_id: uuid.UUID) -> Prediction:
+        res = pipelines[item.db_id].ask(item.question, "bird", eval_run_id=eval_run_id, evidence=item.evidence)
+        tokens = (None if res.prompt_tokens is None and res.completion_tokens is None
+                  else (res.prompt_tokens or 0) + (res.completion_tokens or 0))
+        common = {"tokens": tokens, "run_id": res.run_id, "rewrites": list(res.rewrites)}
+        if res.generated_sql is None:
+            return Prediction(None, None, blocked_by="generation", rule_id=res.error_code, message=res.message,
+                              **common)
+        if res.status == REJECTED:
+            return Prediction(res.generated_sql, None, blocked_by="guard", rule_id=res.error_code,
+                              message=res.message, **common)
+        r = res.execution
+        if r is not None:
+            r = limit_filled(res.rewrites, r)
+        return Prediction(res.generated_sql, r, executed_sql=res.executed_sql, **common)
+    return predict
+
+
+def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables_by_db: dict[str, tuple[str, ...]],
+                   catalogs: dict[str, Any]) -> dict[str, "Pipeline"]:
+    """One Pipeline per database: its catalog (English CREATE TABLE text), its guard policy, the shared
+    bird_ro executor and the English prompt set."""
+    from data_agent.agent.pipeline import Pipeline
+    from data_agent.sql.generator import BIRD
+
+    return {db: Pipeline(settings, catalogs[db], llm=llm, recorder=recorder, source="eval",
+                         policy=bird_policy(db, tables_by_db), executor=executor, prompts=BIRD)
+            for db in sorted(catalogs)}
 
 
 def identical(a: Sequence[Sequence[Any]], b: Sequence[Sequence[Any]]) -> bool:
@@ -112,10 +157,10 @@ def score_item(item: BirdItem, gold: ExecResult, pred: Prediction, latency_ms: i
     }
 
 
-def evaluate(item: BirdItem, ex: Runner, predictor: Predictor) -> dict[str, Any]:
+def evaluate(item: BirdItem, ex: Runner, predictor: Predictor, eval_run_id: uuid.UUID) -> dict[str, Any]:
     t0 = time.perf_counter()
     gold = ex.run(item.gold_sql, max_rows=GOLD_MAX_ROWS, timeout_ms=TIMEOUT_MS)
-    pred = predictor(item, ex)
+    pred = predictor(item, ex, eval_run_id)
     return score_item(item, gold, pred, int((time.perf_counter() - t0) * 1000))
 
 
@@ -205,7 +250,7 @@ def run(items: Sequence[BirdItem], mode: str, ex: Runner, predictor: Predictor, 
     seen = {r["item_id"] for r in records}
     todo = [it for it in items if it.item_id not in seen]
     for k, it in enumerate(todo, 1):
-        rec = evaluate(it, ex, predictor)
+        rec = evaluate(it, ex, predictor, eval_run_id)
         store.write(eval_run_id, rec)
         records.append(rec)
         if progress:

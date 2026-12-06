@@ -18,7 +18,7 @@ def settings():
 
 
 def test_for_bird_resolves_unqualified_names_in_bird(settings):
-    with Executor.for_bird(settings) as ex:
+    with Executor.for_bird(settings, max_rows=100_000, timeout_ms=30_000) as ex:
         r = ex.run("SELECT current_user, current_database(), current_schemas(false), "
                    "current_setting('transaction_read_only'), (SELECT COUNT(*) FROM superhero) > 0")
     assert r.ok, r.error_message
@@ -26,7 +26,7 @@ def test_for_bird_resolves_unqualified_names_in_bird(settings):
 
 
 def test_for_bird_is_read_only_and_cannot_reach_public(settings):
-    with Executor.for_bird(settings) as ex:
+    with Executor.for_bird(settings, max_rows=100_000, timeout_ms=30_000) as ex:
         assert ex.run("CREATE TABLE x (i int)").error_class in {"read_only", "permission"}
         assert not ex.run("SELECT * FROM public.superhero").ok
         assert ex.run("SELECT 1").ok   # connection still usable

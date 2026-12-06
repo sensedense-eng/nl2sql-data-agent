@@ -78,12 +78,14 @@ def classify(exc: BaseException) -> tuple[str, str | None, str | None]:
 
 class Executor:
     def __init__(self, settings: Settings, account: str, password: Secret, *, dbname: str = "olist",
-                 search_path: str | None = None):
+                 search_path: str | None = None, max_rows: int | None = None, timeout_ms: int | None = None):
         self._settings = settings
         self.account = account
         self._password = password
         self.dbname = dbname
         self.search_path = search_path   # set with SET LOCAL in every transaction when given
+        self.max_rows = max_rows if max_rows is not None else settings.max_limit          # run() defaults
+        self.timeout_ms = timeout_ms if timeout_ms is not None else settings.statement_timeout_ms
         self._conn: psycopg.Connection | None = None
 
     @classmethod
@@ -92,12 +94,14 @@ class Executor:
         return cls(settings, account, settings.password(account), dbname=dbname)
 
     @classmethod
-    def for_bird(cls, settings: Settings) -> "Executor":
+    def for_bird(cls, settings: Settings, *, max_rows: int, timeout_ms: int) -> "Executor":
         """BIRD evaluation: read-only account bird_ro on database bird, names resolved in schema bird.
 
         bird_ro is not an application role (it is not in APP_ROLES and cannot be chosen from the CLI).
+        max_rows / timeout_ms: the evaluation's defaults (bird.policy), used when run() is not told otherwise.
         """
-        return cls(settings, "bird_ro", settings.password("bird_ro"), dbname="bird", search_path="bird")
+        return cls(settings, "bird_ro", settings.password("bird_ro"), dbname="bird", search_path="bird",
+                   max_rows=max_rows, timeout_ms=timeout_ms)
 
     def _connection(self) -> psycopg.Connection:
         if self._conn is None or self._conn.closed or self._conn.broken:
@@ -120,8 +124,8 @@ class Executor:
         self.close()
 
     def run(self, query: str, *, max_rows: int | None = None, timeout_ms: int | None = None) -> ExecResult:
-        max_rows = max_rows if max_rows is not None else self._settings.max_limit
-        timeout_ms = timeout_ms if timeout_ms is not None else self._settings.statement_timeout_ms
+        max_rows = max_rows if max_rows is not None else self.max_rows
+        timeout_ms = timeout_ms if timeout_ms is not None else self.timeout_ms
         t0 = time.perf_counter()
         try:
             conn = self._connection()
