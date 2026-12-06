@@ -42,6 +42,9 @@ class RunResult:
     llm_model: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    reasoning_tokens: int | None = None      # thinking tokens, when the client reports them (billed as output)
+    cached_tokens: int | None = None
+    cost_usd: float | None = None            # when the client is budgeted (llm.budget)
     trace_error: str | None = None
     rewrites: list[str] = field(default_factory=list)
     # True when the guard imposed or lowered the LIMIT and the result filled it: rows may be missing
@@ -129,15 +132,17 @@ class Pipeline:
         resp, ext = gen.response, gen.extraction
         res.llm_provider = resp.provider
         res.llm_model, res.prompt_tokens, res.completion_tokens = resp.response_model, resp.prompt_tokens, resp.completion_tokens
+        res.reasoning_tokens, res.cached_tokens, res.cost_usd = resp.reasoning_tokens, resp.cached_tokens, resp.cost_usd
         run.prompt_tokens, run.completion_tokens = resp.prompt_tokens, resp.completion_tokens
         run.step("generate", input={"question": question, "evidence": evidence or None,
                                     "prompt_version": self.prompts.version},
                  output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
                          "provider": resp.provider, "request_model": resp.request_model, "response_model": resp.response_model,
                          "thinking": resp.thinking, "reasoning_chars": resp.reasoning_chars, "reasoning_tokens": resp.reasoning_tokens,
-                         "finish_reason": resp.finish_reason},
+                         "finish_reason": resp.finish_reason, "cached_tokens": resp.cached_tokens,
+                         "cost_usd": resp.cost_usd},
                  duration_ms=resp.latency_ms,
-                 tokens=(resp.prompt_tokens or 0) + (resp.completion_tokens or 0))
+                 tokens=(resp.prompt_tokens or 0) + (resp.completion_tokens or 0) + (resp.reasoning_tokens or 0))
         run.attempts = 1
         if ext.sql is None:
             status = CANNOT_ANSWER if ext.error_code == "cannot_answer" else ERROR

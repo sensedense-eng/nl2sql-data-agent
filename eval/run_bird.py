@@ -4,20 +4,31 @@
     python eval/run_bird.py --mode selfcheck-guard --subset full     # self-check 2
     python eval/run_bird.py --mode selfcheck-raw   --subset ids:3,21
     python eval/run_bird.py --mode selfcheck-raw   --subset full --resume <eval_run_id>
+    python eval/run_bird.py --mode pipeline --config A --subset smoke --budget-usd 3   # real LLM calls
 
 Results: meta.eval_run (kind bird_selfcheck_raw / bird_selfcheck_guard / bird_ex) and one meta.eval_item
-per item, written as soon as it is scored. The pipeline mode (real LLM calls) is not run from here yet:
-it waits for the quota decision (stage2_plan Q7).
+per item, written as soon as it is scored.
+
+Pipeline mode (decision S2-16): Gemini through the native API (thinking tokens are reported and billed),
+model GEMINI_MODEL or --model, thinking level LLM_THINKING. Every call is charged at
+config/llm_prices.yaml; the run stops before a call that could cross --budget-usd or --max-calls and can be
+resumed with --resume (the spend so far carries over, the limits apply to the whole eval_run).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import uuid
 
 from data_agent.bird.data import load_items, tables_by_db
-from data_agent.bird.run_ex import MODES, guard_predictor, raw_predictor, run
+from data_agent.bird import catalog
+from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
+                                   run)
+from data_agent.llm.budget import BudgetedLLM, Usage, load_prices, price_for
+from data_agent.llm.gemini_native import GeminiNativeClient
+from data_agent.trace.recorder import TraceRecorder
 from data_agent.bird.store import MetaStore
 from data_agent.bird.subset import SEED, SMOKE_PATH, read_ids
 from data_agent.bird.lock import load_lock
@@ -51,34 +62,91 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--subset", default="smoke")
     ap.add_argument("--config", default=None)
     ap.add_argument("--resume", type=uuid.UUID)
+    ap.add_argument("--budget-usd", type=float, help="pipeline: dollar limit for the whole eval_run (required)")
+    ap.add_argument("--max-calls", type=int, help="pipeline: call limit for the whole eval_run "
+                                                   "(default: number of items)")
+    ap.add_argument("--model", help="pipeline: Gemini model id (default GEMINI_MODEL)")
     args = ap.parse_args(argv)
-    if args.mode == "pipeline":
-        raise SystemExit("pipeline mode makes real LLM calls: waiting for the quota decision (stage2_plan Q7)")
+    if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
+        raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
 
     settings = load_settings()
     lock = load_lock()
     items, sha = load_items(lock)
     chosen, spec = select(items, args.subset)
-    predictor = raw_predictor if args.mode == "selfcheck-raw" else guard_predictor(tables_by_db(lock))
+    tables = tables_by_db(lock)
     config = {"timeout_ms_each": 30_000, "gold_limit": None, "pred_limit": None if args.mode == "selfcheck-raw"
               else 100_000, "account": "bird_ro", "search_path": "bird"}
+    llm = None
 
     def progress(k: int, n: int, rec: dict) -> None:  # type: ignore[type-arg]
         x = rec["detail"]
-        if x["outcome"] != "ok" or not x["ex_official"] or k % 50 == 0:
+        if "llm" in x:
+            u = x["llm"]
+            print(f"[{k}/{n}] item {rec['item_id']} {rec['db_id']}: {x['outcome']} ex={int(x['ex_official'])} "
+                  f"in {u['prompt_tokens']} out {u['output_tokens']} think {u['thoughts_tokens']} "
+                  f"${(u['cost_usd'] or 0):.4f}" + (f" rule {rec['rule_id']}" if rec["rule_id"] else ""), flush=True)
+        elif x["outcome"] != "ok" or not x["ex_official"] or k % 50 == 0:
             print(f"[{k}/{n}] item {rec['item_id']} {rec['db_id']}: {x['outcome']} ex={int(x['ex_official'])} "
                   f"gold {x['gold_ms']} ms" + (f" rule {rec['rule_id']}" if rec["rule_id"] else ""), flush=True)
 
     with MetaStore(settings) as store, Executor.for_bird(settings, max_rows=EVAL_LIMIT, timeout_ms=TIMEOUT_MS) as ex:
         if args.resume and store.kind(args.resume) != MODES[args.mode]:
             raise SystemExit(f"eval_run {args.resume} is not a {MODES[args.mode]} run")
+        if args.mode == "selfcheck-raw":
+            predictor = raw_predictor
+        elif args.mode == "selfcheck-guard":
+            predictor = guard_predictor(tables)
+        else:
+            llm, extra = pipeline_llm(settings, args, store, len(chosen))
+            config.update(extra)
+            catalogs = {db: catalog.load(db, tables[db]) for db in sorted({it.db_id for it in chosen})}
+            config["semantic_sha256"] = {db: hashlib.sha256(catalog.path_for(db).read_bytes()).hexdigest()[:16]
+                                         for db in catalogs}
+            pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs)
+            config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
+                           if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
+            predictor = pipeline_predictor(pipes)
         rid, metric = run(chosen, args.mode, ex, predictor, store, config_name=args.config or args.mode,
                           config=config, subset_spec=spec, dataset=lock["questions"], sha=sha,
-                          resume=args.resume, progress=progress)
+                          resume=args.resume, progress=progress,
+                          usage=(lambda: {**llm.usage.as_dict(), "budget_usd": llm.budget_usd,
+                                          "max_calls": llm.max_calls}) if llm else None)
     print(f"eval_run_id {rid}")
+    if llm:
+        print("usage", json.dumps(llm.usage.as_dict()))
     print(json.dumps({k: v for k, v in metric.items() if k not in ("definitions", "by_db")}, ensure_ascii=False,
                      indent=1))
     return 0
+
+
+def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def]
+    """Native Gemini client wrapped in the budget guard; on --resume the spend so far carries over."""
+    client = GeminiNativeClient(settings, model=args.model)
+    prices = load_prices()
+    price = price_for(client.model, prices=prices)
+    prior = Usage()
+    if args.resume:
+        stored = store.usage(args.resume)
+        if stored:
+            prior = Usage.from_dict(stored)
+        else:   # the run stopped without writing eval_run.usage (crash): rebuild it from the stored items
+            for r in store.done(args.resume):
+                u = (r["detail"] or {}).get("llm") or {}
+                if u.get("cost_usd") is not None:
+                    prior.calls += 1
+                    prior.prompt_tokens += u.get("prompt_tokens") or 0
+                    prior.output_tokens += u.get("output_tokens") or 0
+                    prior.thoughts_tokens += u.get("thoughts_tokens") or 0
+                    prior.cached_tokens += u.get("cached_tokens") or 0
+                    prior.cost_usd += u["cost_usd"]
+                    prior.max_call_usd = max(prior.max_call_usd, u["cost_usd"])
+    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior)
+    llm.check()   # refuse to start when the carried-over spend already reaches a limit
+    extra = {"llm_client": "gemini-native", "llm_model": client.model, "thinking": client.thinking,
+             "price_per_mtok": price.__dict__, "prices_read_on": prices["read_on"],
+             "budget_usd": args.budget_usd, "max_calls": llm.max_calls}
+    return llm, extra
 
 
 if __name__ == "__main__":

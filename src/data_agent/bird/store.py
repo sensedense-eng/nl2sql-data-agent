@@ -55,6 +55,12 @@ class MetaStore:
             f"INSERT INTO meta.eval_item (eval_run_id, {', '.join(COLUMNS)}) "
             f"VALUES (%s, {', '.join(['%s'] * len(COLUMNS))})", (eval_run_id, *values))
 
-    def finish(self, eval_run_id: uuid.UUID, metric: dict[str, Any]) -> None:
-        self._conn.execute("UPDATE meta.eval_run SET n_correct = %s, metric = %s WHERE eval_run_id = %s",
-                           (metric["correct"], Jsonb(metric), eval_run_id))
+    def finish(self, eval_run_id: uuid.UUID, metric: dict[str, Any], usage: dict[str, Any] | None = None) -> None:
+        self._conn.execute("UPDATE meta.eval_run SET n_correct = %s, metric = %s, usage = COALESCE(%s, usage) "
+                           "WHERE eval_run_id = %s",
+                           (metric["correct"], Jsonb(metric), Jsonb(usage) if usage is not None else None,
+                            eval_run_id))
+
+    def usage(self, eval_run_id: uuid.UUID) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT usage FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
+        return row[0] if row else None

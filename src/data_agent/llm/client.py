@@ -37,6 +37,10 @@ class LLMResponse:
     reasoning_chars: int = 0
     # usage.completion_tokens_details.reasoning_tokens, when the provider reports it
     reasoning_tokens: int | None = None
+    # implicit-cache hits inside prompt_tokens (Gemini native usageMetadata.cachedContentTokenCount)
+    cached_tokens: int | None = None
+    # set by llm.budget.BudgetedLLM from the measured usage and config/llm_prices.yaml
+    cost_usd: float | None = None
 
 
 class LLMClient(Protocol):

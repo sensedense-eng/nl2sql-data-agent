@@ -126,3 +126,20 @@ def test_unknown_mode():
 
 def test_identical_handles_unhashable():
     assert identical([([1],)], [([1],)]) and not identical([(1,), (1,)], [(1,)])
+
+
+def test_budget_stop_pauses_and_resume_continues():
+    from data_agent.llm.budget import BudgetExceeded
+    calls = {"n": 0}
+
+    def pred(item, ex, rid):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise BudgetExceeded("budget: spent $0.30")
+        return raw_predictor(item, ex, rid)
+    store = MemoryStore()
+    rid, m, _, _ = go("pipeline", pred, store=store, items=ITEMS[:3], usage=lambda: {"cost_usd": 0.3})
+    assert m["paused"] == {"reason": "budget: spent $0.30", "done": 1, "total": 3}
+    assert len(store.runs[rid]["items"]) == 1 and store.runs[rid]["usage"] == {"cost_usd": 0.3}
+    _, m2, _, _ = go("pipeline", raw_predictor, store=store, items=ITEMS[:3], resume=rid)
+    assert "paused" not in m2 and m2["n"] == 3

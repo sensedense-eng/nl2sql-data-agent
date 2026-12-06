@@ -49,8 +49,9 @@ class Prediction:
     message: str = ""
     rewrites: list[str] = field(default_factory=list)
     attempts: int = 1
-    tokens: int | None = None
+    tokens: int | None = None             # prompt + output + thinking
     run_id: uuid.UUID | None = None
+    usage: dict[str, Any] | None = None   # per-call tokens and cost (pipeline mode)
 
 
 Predictor = Callable[[BirdItem, Runner, uuid.UUID], Prediction]
@@ -87,8 +88,11 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
     def predict(item: BirdItem, ex: Runner, eval_run_id: uuid.UUID) -> Prediction:
         res = pipelines[item.db_id].ask(item.question, "bird", eval_run_id=eval_run_id, evidence=item.evidence)
         tokens = (None if res.prompt_tokens is None and res.completion_tokens is None
-                  else (res.prompt_tokens or 0) + (res.completion_tokens or 0))
-        common = {"tokens": tokens, "run_id": res.run_id, "rewrites": list(res.rewrites)}
+                  else (res.prompt_tokens or 0) + (res.completion_tokens or 0) + (res.reasoning_tokens or 0))
+        usage = {"prompt_tokens": res.prompt_tokens, "output_tokens": res.completion_tokens,
+                 "thoughts_tokens": res.reasoning_tokens, "cached_tokens": res.cached_tokens,
+                 "cost_usd": res.cost_usd, "model": res.llm_model}
+        common = {"tokens": tokens, "run_id": res.run_id, "rewrites": list(res.rewrites), "usage": usage}
         if res.generated_sql is None:
             return Prediction(None, None, blocked_by="generation", rule_id=res.error_code, message=res.message,
                               **common)
@@ -143,6 +147,8 @@ def score_item(item: BirdItem, gold: ExecResult, pred: Prediction, latency_ms: i
                        (pred.message or None)),
         "rewrites": pred.rewrites,
     }
+    if pred.usage is not None:
+        detail["llm"] = pred.usage
     if pred.executed_sql and pred.executed_sql != pred.sql:
         detail["executed_sql"] = pred.executed_sql
     if gold.ok and r is not None and r.ok:
@@ -232,13 +238,18 @@ class Store(Protocol):
               dataset: str, sha: str, n_total: int) -> uuid.UUID: ...
     def done(self, eval_run_id: uuid.UUID) -> list[dict[str, Any]]: ...
     def write(self, eval_run_id: uuid.UUID, record: dict[str, Any]) -> None: ...
-    def finish(self, eval_run_id: uuid.UUID, metric: dict[str, Any]) -> None: ...
+    def finish(self, eval_run_id: uuid.UUID, metric: dict[str, Any], usage: dict[str, Any] | None = None) -> None: ...
 
 
 def run(items: Sequence[BirdItem], mode: str, ex: Runner, predictor: Predictor, store: Store, *,
         config_name: str, config: dict[str, Any], subset_spec: dict[str, Any], dataset: str, sha: str,
-        resume: uuid.UUID | None = None, progress: Callable[[int, int, dict[str, Any]], None] | None = None
-        ) -> tuple[uuid.UUID, dict[str, Any]]:
+        resume: uuid.UUID | None = None, progress: Callable[[int, int, dict[str, Any]], None] | None = None,
+        usage: Callable[[], dict[str, Any]] | None = None) -> tuple[uuid.UUID, dict[str, Any]]:
+    """usage: returns the LLM spend so far (stored in eval_run.usage). A BudgetExceeded from the
+    predictor stops the run before that item is scored: the stored items are the checkpoint, the metric
+    gets a "paused" entry, and --resume continues."""
+    from data_agent.llm.budget import BudgetExceeded
+
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if resume is None:
@@ -249,14 +260,21 @@ def run(items: Sequence[BirdItem], mode: str, ex: Runner, predictor: Predictor, 
         records = store.done(resume)
     seen = {r["item_id"] for r in records}
     todo = [it for it in items if it.item_id not in seen]
+    paused: str | None = None
     for k, it in enumerate(todo, 1):
-        rec = evaluate(it, ex, predictor, eval_run_id)
+        try:
+            rec = evaluate(it, ex, predictor, eval_run_id)
+        except BudgetExceeded as e:
+            paused = str(e)
+            break
         store.write(eval_run_id, rec)
         records.append(rec)
         if progress:
             progress(len(seen) + k, len(items), rec)
     metric = summarize(records, mode)
-    store.finish(eval_run_id, metric)
+    if paused:
+        metric["paused"] = {"reason": paused, "done": len(records), "total": len(items)}
+    store.finish(eval_run_id, metric, usage() if usage else None)
     return eval_run_id, metric
 
 
@@ -277,5 +295,6 @@ class MemoryStore:
     def write(self, eval_run_id, record):  # type: ignore[no-untyped-def]
         self.runs[eval_run_id]["items"].append(record)
 
-    def finish(self, eval_run_id, metric):  # type: ignore[no-untyped-def]
+    def finish(self, eval_run_id, metric, usage=None):  # type: ignore[no-untyped-def]
         self.runs[eval_run_id]["metric"] = metric
+        self.runs[eval_run_id]["usage"] = usage
