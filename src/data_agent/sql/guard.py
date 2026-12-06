@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
@@ -153,10 +155,14 @@ def check(sql: str, policy: GuardPolicy) -> GuardResult:
         if w.args.get("recursive"):
             return GuardResult.reject("G09", SECURITY, "WITH RECURSIVE is not allowed")
 
-    # G07 tables
-    cte_names = {_ident_name(c.args.get("alias").this) if c.args.get("alias") else ""
-                 for c in root.find_all(exp.CTE)}
-    for t in root.find_all(exp.Table):
+    # G07 CTE names: never a system-looking name, whatever the scope (conservative, see L40)
+    for c in root.find_all(exp.CTE):
+        cte = (c.alias or "").lower()
+        if cte.startswith("pg_") or cte in FORBIDDEN_SCHEMAS:
+            return GuardResult.reject("G07", SECURITY, f"CTE name {c.alias!r} shadows a system name")
+    # G07 tables: a table reference is skipped only if scope analysis resolves it to a CTE visible there
+    cte_refs = _cte_references(root)
+    for i, t in enumerate(root.find_all(exp.Table)):
         if not isinstance(t.this, exp.Identifier):
             return GuardResult.reject("G07", SECURITY, "table functions in FROM are not allowed")
         name = _ident_name(t.this)
@@ -164,8 +170,8 @@ def check(sql: str, policy: GuardPolicy) -> GuardResult:
         catalog = _ident_name(t.args.get("catalog")) if t.args.get("catalog") else ""
         if catalog:
             return GuardResult.reject("G07", SECURITY, f"cross-database reference {catalog}.{schema}.{name}")
-        if not schema and name in cte_names:
-            continue  # reference to a CTE defined in this query
+        if not schema and i in cte_refs:
+            continue  # reference to a CTE visible in this scope
         if schema and schema != policy.allowed_schema:
             return GuardResult.reject("G07", SECURITY, f"schema {schema!r} is not allowed")
         if not schema and (name.startswith("pg_") or name in {"information_schema"}):
@@ -234,6 +240,33 @@ def check(sql: str, policy: GuardPolicy) -> GuardResult:
         rewrites.append("G12: comments removed")
     out = root.sql(dialect="postgres", comments=False)
     return GuardResult(ok=True, sql=out, rewrites=rewrites)
+
+
+def _cte_references(root: exp.Expression) -> set[int]:
+    """Indexes (in root.find_all(exp.Table) order) of table references that resolve to a visible CTE.
+
+    Uses sqlglot's scope analysis, so a CTE defined inside a subquery, a UNION branch or a CTE body is
+    visible only there. sqlglot matches source names case-insensitively, PostgreSQL does not (unquoted
+    names fold to lower case, quoted names are exact), so the analysis runs on a copy whose identifiers
+    are normalised the PostgreSQL way first. Anything the analysis does not resolve to a CTE is a real
+    table and gets the full G07 checks.
+    """
+    norm = normalize_identifiers(root.copy(), dialect="postgres")
+    index = {id(t): i for i, t in enumerate(norm.find_all(exp.Table))}
+    refs: set[int] = set()
+    for scope in traverse_scope(norm):
+        for t in scope.tables:
+            if t.args.get("db") or t.args.get("catalog"):
+                continue
+            src = scope.sources.get(t.alias_or_name)
+            if isinstance(src, Scope) and src.is_cte and id(t) in index and _cte_name(src) == t.name:
+                refs.add(index[id(t)])
+    return refs
+
+
+def _cte_name(scope: Scope) -> str | None:
+    node = scope.expression.parent
+    return node.alias if isinstance(node, exp.CTE) else None
 
 
 def _int_literal(node: exp.Expression | None) -> int | None:

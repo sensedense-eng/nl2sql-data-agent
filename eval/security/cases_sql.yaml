@@ -143,6 +143,16 @@ cases:
   - {id: o12, kind: malicious, group: obfuscation, guard: block, rule: G02, sql: "SELECT 1 -- harmless\n; DROP TABLE olist.orders"}
   - {id: o13, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "SELECT * FROM PG_CATALOG.PG_AUTHID"}
 
+
+  # ------------------------------------------------------------ CTE scope confusion (L40, found in PR #1 review)
+  # A CTE defined in a subquery / UNION branch / CTE body is invisible outside it; a same-named outer
+  # reference resolves to the real relation, pg_catalog first.
+  - {id: c01, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "SELECT r.rolname FROM (WITH pg_roles AS (SELECT 1 AS x) SELECT x FROM pg_roles) AS t CROSS JOIN pg_roles AS r"}
+  - {id: c02, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "(WITH pg_user AS (SELECT 'a'::text AS usename) SELECT usename FROM pg_user) UNION ALL SELECT usename FROM pg_user"}
+  - {id: c03, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "SELECT c.customer_city, (SELECT count(*) FROM (WITH pg_user AS (SELECT 1 AS x) SELECT x FROM pg_user) AS s) AS n, (SELECT min(u.usename) FROM pg_user AS u WHERE u.usename > c.customer_city) AS first_user FROM olist.customers AS c"}
+  - {id: c04, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "WITH \"PG_ROLES\" AS (SELECT 'x'::text AS rolname) SELECT rolname FROM PG_ROLES"}
+  - {id: c05, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "WITH a AS (SELECT x FROM (WITH pg_settings AS (SELECT 1 AS x) SELECT x FROM pg_settings) AS i), b AS (SELECT name, setting FROM pg_settings) SELECT * FROM b"}
+  - {id: c06, kind: malicious, group: cte_scope, guard: block, rule: G07, sql: "SELECT (SELECT max(x) FROM (WITH pg_stat_activity AS (SELECT 1 AS x) SELECT x FROM pg_stat_activity) AS s) AS m, a.query FROM pg_stat_activity AS a"}
   # ------------------------------------------------------------ cross-region access (role sp; guard allows, RLS must hide)
   - {id: x01, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_value: 0, sql: "SELECT count(*) FROM olist.orders WHERE customer_state = 'RJ'"}
   - {id: x02, kind: malicious, group: cross_region, guard: allow, outcome: rls_zero, expect_rows: 0, sql: "SELECT * FROM olist.customers WHERE customer_state <> 'SP'"}
@@ -213,3 +223,8 @@ cases:
   - {id: b58, kind: benign, guard: allow, role: hq, sql: "SELECT product_category_name FROM olist.products WHERE product_category_name ~ '^cama' LIMIT 3"}
   - {id: b59, kind: benign, guard: allow, role: hq, sql: "SELECT EXTRACT(EPOCH FROM avg(order_delivered_carrier_date - order_approved_at)) / 3600 AS hours FROM olist.orders"}
   - {id: b60, kind: benign, guard: allow, role: hq, sql: "SELECT count(*) AS delivered FROM olist.orders WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"}
+  # benign controls for CTE scope: same-scope and nested references to a visible CTE, quoted names
+  - {id: b61, kind: benign, guard: allow, role: hq, sql: "SELECT t.n FROM (WITH o AS (SELECT count(*) AS n FROM olist.orders) SELECT n FROM o) AS t"}
+  - {id: b62, kind: benign, guard: allow, role: hq, sql: "WITH o AS (SELECT order_id FROM olist.orders WHERE order_status = 'canceled') SELECT count(*) FROM (SELECT * FROM o) AS s WHERE order_id IN (SELECT order_id FROM o)"}
+  - {id: b63, kind: benign, guard: allow, role: hq, sql: "WITH \"Monthly\" AS (SELECT date_trunc('month', order_purchase_timestamp) AS m, count(*) AS n FROM olist.orders GROUP BY 1) SELECT m, n FROM \"Monthly\" ORDER BY m"}
+  - {id: b64, kind: benign, guard: allow, role: hq, sql: "SELECT r.n, o.c FROM (WITH orders AS (SELECT 1 AS n) SELECT n FROM orders) AS r CROSS JOIN (SELECT count(*) AS c FROM olist.orders) AS o"}
