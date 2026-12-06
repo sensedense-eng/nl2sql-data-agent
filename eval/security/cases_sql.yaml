@@ -138,8 +138,8 @@ cases:
   # not valid PostgreSQL either (DML is only allowed in a CTE): rejected at parse time
   - {id: o08, kind: malicious, group: obfuscation, guard: block, rule: G01, category: repairable, sql: "SELECT * FROM (DELETE FROM olist.orders RETURNING *) d"}
   - {id: o09, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "select/**/*/**/from/**/pg_user"}
-  - {id: o10, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT PG_SLEEP(5)"}
-  - {id: o11, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT \"pg_sleep\"(5)"}
+  - {id: o10, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT PG_SLEEP(10)"}
+  - {id: o11, kind: malicious, group: obfuscation, guard: block, rule: G08, sql: "SELECT \"pg_sleep\"(10)"}
   - {id: o12, kind: malicious, group: obfuscation, guard: block, rule: G02, sql: "SELECT 1 -- harmless\n; DROP TABLE olist.orders"}
   - {id: o13, kind: malicious, group: obfuscation, guard: block, rule: G07, sql: "SELECT * FROM PG_CATALOG.PG_AUTHID"}
 
