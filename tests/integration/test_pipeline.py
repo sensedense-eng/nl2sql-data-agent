@@ -130,3 +130,18 @@ def test_pipeline_refuses_non_app_roles(settings, catalog, role):
             p.ask("q", role)
         with pytest.raises(ConfigError):
             p.run_sql("SELECT 1", role)
+
+
+def test_reasoning_inside_completion_is_not_counted_twice(settings, catalog):
+    """DeepSeek reports completion_tokens including reasoning_tokens; RunResult keeps them apart (S2-20)."""
+    class DeepSeekLike(FakeLLM):
+        def complete(self, messages):
+            r = super().complete(messages)
+            r.prompt_tokens, r.completion_tokens, r.reasoning_tokens = 100, 60, 50
+            r.output_includes_reasoning = True
+            return r
+
+    llm = DeepSeekLike(replies=["```sql\nSELECT count(*) FROM olist.orders\n```"])
+    with Pipeline(settings, catalog, llm=llm, recorder=TraceRecorder(settings), source="test") as p:
+        r = p.ask("一共有多少订单？", "hq")
+    assert (r.prompt_tokens, r.completion_tokens, r.reasoning_tokens) == (100, 10, 50)

@@ -142,3 +142,26 @@ def test_fake_llm_scripted_and_exhaustion(tmp_path):
     with pytest.raises(LLMError, match="ran out"):
         fake.complete([{"role": "user", "content": "q"}])
     assert len(fake.calls) == 2
+
+
+def test_deepseek_usage_cache_hits_and_reasoning_convention():
+    body = ok_body(reasoning_tokens=5)
+    body["usage"].update({"prompt_cache_hit_tokens": 4, "prompt_cache_miss_tokens": 7,
+                          "prompt_tokens_details": {"cached_tokens": 4}})
+
+    r = client_with(lambda request: httpx2.Response(200, json=body), thinking="high").complete(
+        [{"role": "user", "content": "hi"}])
+    assert (r.prompt_tokens, r.completion_tokens, r.reasoning_tokens, r.cached_tokens) == (11, 7, 5, 4)
+    assert r.output_includes_reasoning      # completion_tokens 7 already contains the 5 reasoning tokens
+
+
+@pytest.mark.parametrize("status,msg", [(402, "Insufficient Balance"), (429, "Rate Limit Reached")])
+def test_balance_or_quota_pauses_the_run(status, msg):
+    from data_agent.llm.client import QuotaExhausted
+
+    def handler(request):
+        return httpx2.Response(status, json={"error": {"message": f"{msg} {KEY}"}})
+
+    with pytest.raises(QuotaExhausted) as e:
+        client_with(handler).complete([{"role": "user", "content": "hi"}])
+    assert str(status) in str(e.value) and KEY not in str(e.value)

@@ -9,8 +9,11 @@
 Results: meta.eval_run (kind bird_selfcheck_raw / bird_selfcheck_guard / bird_ex) and one meta.eval_item
 per item, written as soon as it is scored.
 
-Pipeline mode (decision S2-16): Gemini through the native API (thinking tokens are reported and billed),
-model GEMINI_MODEL or --model, thinking level LLM_THINKING. Every call is charged at
+Pipeline mode (decision S2-16): --provider gemini (default): the native API (thinking tokens are reported
+and billed), model GEMINI_MODEL or --model. --provider deepseek (decision S2-20): the OpenAI-compatible API,
+model DEEPSEEK_MODEL or --model; usage.completion_tokens includes reasoning_tokens, cache hits are
+prompt_cache_hit_tokens, peak / off-peak prices by call time. Thinking level: --thinking, else LLM_THINKING
+for the provider named in LLM_PROVIDER, else the provider's lowest level. Every call is charged at
 config/llm_prices.yaml; the run stops before a call that could cross --budget-usd or --max-calls and can be
 resumed with --resume (the spend so far carries over, the limits apply to the whole eval_run).
 """
@@ -28,13 +31,14 @@ from data_agent.bird.compare import write_report
 from data_agent.bird.run_ex import (MODES, bird_pipelines, guard_predictor, pipeline_predictor, raw_predictor,
                                    run)
 from data_agent.llm.budget import BudgetedLLM, Usage, load_prices, price_for
+from data_agent.llm.client import OpenAICompatClient
 from data_agent.llm.gemini_native import GeminiNativeClient
 from data_agent.trace.recorder import TraceRecorder
 from data_agent.bird.store import MetaStore
 from data_agent.bird.subset import SEED, SMOKE_PATH, read_ids
 from data_agent.bird.lock import load_lock
 from data_agent.bird.policy import EVAL_LIMIT, TIMEOUT_MS
-from data_agent.config import load_settings
+from data_agent.config import PROVIDERS, load_settings
 from data_agent.db.executor import Executor
 
 
@@ -66,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--budget-usd", type=float, help="pipeline: dollar limit for the whole eval_run (required)")
     ap.add_argument("--max-calls", type=int, help="pipeline: call limit for the whole eval_run "
                                                    "(default: number of items)")
-    ap.add_argument("--model", help="pipeline: Gemini model id (default GEMINI_MODEL)")
+    ap.add_argument("--provider", default="gemini", choices=("gemini", "deepseek"), help="pipeline: LLM provider")
+    ap.add_argument("--model", help="pipeline: model id (default <PROVIDER>_MODEL)")
+    ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
     ap.add_argument("--compare-to", type=uuid.UUID, help="base eval_run_id: write a paired comparison report "
                                                           "(eval/bird/reports/) when the run completes")
     args = ap.parse_args(argv)
@@ -128,10 +134,20 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def]
-    """Native Gemini client wrapped in the budget guard; on --resume the spend so far carries over."""
-    client = GeminiNativeClient(settings, model=args.model)
+    """The provider's client wrapped in the budget guard; on --resume the spend so far carries over."""
+    if args.provider == "gemini":
+        client, kind = GeminiNativeClient(settings, model=args.model), "gemini-native"
+    else:
+        client, kind = OpenAICompatClient(settings, provider=args.provider, timeout_s=300.0), "openai-compat"
+        if args.model:
+            client.model = args.model
+    if args.thinking:
+        if args.thinking not in PROVIDERS[args.provider].thinking_levels:
+            raise SystemExit(f"--thinking for {args.provider}: one of {PROVIDERS[args.provider].thinking_levels}")
+        client.thinking = args.thinking
     prices = load_prices()
     price = price_for(client.model, prices=prices)
+    row_read_on = next((r.get("read_on") for r in prices["models"][client.model] if r.get("read_on")), None)
     prior = Usage()
     if args.resume:
         stored = store.usage(args.resume)
@@ -150,8 +166,8 @@ def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def
                     prior.max_call_usd = max(prior.max_call_usd, u["cost_usd"])
     llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior)
     llm.check()   # refuse to start when the carried-over spend already reaches a limit
-    extra = {"llm_client": "gemini-native", "llm_model": client.model, "thinking": client.thinking,
-             "price_per_mtok": price.__dict__, "prices_read_on": prices["read_on"],
+    extra = {"llm_client": kind, "llm_model": client.model, "thinking": client.thinking,
+             "price_per_mtok": price.as_dict(), "prices_read_on": row_read_on or prices["read_on"],
              "budget_usd": args.budget_usd, "max_calls": llm.max_calls}
     return llm, extra
 

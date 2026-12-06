@@ -25,8 +25,7 @@ import urllib.request
 from typing import Any
 
 from data_agent.config import Settings
-from data_agent.llm.budget import QuotaExhausted
-from data_agent.llm.client import LLMError, LLMResponse
+from data_agent.llm.client import LLMError, LLMResponse, QuotaExhausted
 
 RETRY_STATUS = {429, 500, 503}
 

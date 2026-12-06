@@ -77,3 +77,53 @@ def test_resume_carries_spend():
     llm = BudgetedLLM(Scripted(resp()), Price(1, 1, 1), 0.4, 10, prior)
     with pytest.raises(BudgetExceeded):
         llm.check()
+
+
+# --- DeepSeek: peak / off-peak prices and completion_tokens that already contain reasoning (S2-20) ---
+
+def _ds_price():
+    from data_agent.llm.budget import load_prices, price_for
+    return price_for("deepseek-flash", dt.date(2026, 12, 7), load_prices())
+
+
+def test_deepseek_price_windows():
+    p = _ds_price()
+    utc = dt.timezone.utc
+    assert (p.input, p.output, p.cached_input) == (0.30, 1.20, 0.006)
+    assert p.is_peak(dt.datetime(2026, 12, 7, 1, 0, tzinfo=utc))          # Monday 01:00 UTC
+    assert not p.is_peak(dt.datetime(2026, 12, 7, 4, 0, tzinfo=utc))      # window end is exclusive
+    assert p.is_peak(dt.datetime(2026, 12, 7, 9, 59, tzinfo=utc))
+    assert not p.is_peak(dt.datetime(2026, 12, 7, 12, 0, tzinfo=utc))
+    assert not p.is_peak(dt.datetime(2026, 12, 12, 7, 0, tzinfo=utc))     # Saturday
+    beijing = dt.timezone(dt.timedelta(hours=8))
+    assert p.is_peak(dt.datetime(2026, 12, 7, 15, 0, tzinfo=beijing))     # = 07:00 UTC
+    assert p.cost(1_000_000, 0, at=dt.datetime(2026, 12, 7, 12, 0, tzinfo=utc)) == pytest.approx(0.15)
+    assert p.cost(1_000_000, 0) == pytest.approx(0.30)                     # no time: peak, conservative
+
+
+def test_deepseek_reasoning_not_billed_twice():
+    from data_agent.llm.budget import billed_tokens
+    r = LLMResponse(text="x", request_model="m", response_model="m", thinking="high", prompt_tokens=1000,
+                    completion_tokens=500, reasoning_tokens=450, cached_tokens=200, output_includes_reasoning=True)
+    assert billed_tokens(r) == (1000, 500, 200)
+    r.reasoning_tokens = 600            # contradicts the convention: stop rather than guess
+    with pytest.raises(BudgetExceeded):
+        billed_tokens(r)
+
+
+def test_budgeted_deepseek_offpeak_charge_and_peak_reserve():
+    from data_agent.llm.budget import BudgetedLLM
+
+    class Inner:
+        def complete(self, messages):
+            return LLMResponse(text="x", request_model="m", response_model="m", thinking="off",
+                               prompt_tokens=1_000_000, completion_tokens=0, reasoning_tokens=0,
+                               output_includes_reasoning=True)
+    clock = lambda: dt.datetime(2026, 12, 12, 7, 0, tzinfo=dt.timezone.utc)   # Saturday: off-peak
+    llm = BudgetedLLM(Inner(), _ds_price(), budget_usd=0.5, max_calls=10, clock=clock)
+    llm.complete([{"role": "user", "content": "q"}])
+    assert llm.usage.cost_usd == pytest.approx(0.15) and llm.usage.offpeak_calls == 1
+    assert llm.usage.max_call_usd == pytest.approx(0.30)       # the reserve for the next call is peak
+    llm.complete([{"role": "user", "content": "q"}])           # 0.15 + 0.30 <= 0.5
+    with pytest.raises(BudgetExceeded):                         # 0.30 + 0.30 > 0.5
+        llm.complete([{"role": "user", "content": "q"}])
