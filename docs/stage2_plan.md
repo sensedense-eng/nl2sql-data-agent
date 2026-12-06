@@ -90,12 +90,45 @@
   - 如果 bird_owner 已经是 NOLOGIN 而导入还没完成，脚本停下，交给你决定，不会自动恢复登录。
 - **bird_owner 设为 INHERIT**（agent 账号是 NOINHERIT）：bird_owner 没有被授予任何角色成员身份。它作为库的属主，是通过隐式的 `pg_database_owner` 角色获得 public schema 的属主权限的。设为 INHERIT 是为了避免 NOINHERIT 影响这条权限路径。
 - **数据库 locale 为 `C`**，与 olist 和 agent_meta 相同。
-  - **排序**：官方的 dump 来自 macOS 上的 PG 14；macOS 的 UTF-8 排序规则基本按码点排序，与 `C` 一致。10 道 gold 自己也写了 `COLLATE "C"`。
+  - **排序**：官方的 dump 来自 macOS 上的 PG 14；macOS 的 UTF-8 排序规则基本按码点排序，与 `C` 一致。8 道 gold 自己也写了 `COLLATE "C"`（共 10 处，都在 ORDER BY 中）。
   - **大小写转换**：`C` 下 `lower()` / `upper()` 只转换 ASCII 字符，可能与官方环境不同。自检时统计用到这些函数、且数据中含非 ASCII 字符的题目。
+  - **实测（2026-12-07，`scripts/bird_locale_check.py`，结果在 `eval/bird/locale_check.json`）**：见下文“T2–T9 实现说明”。
 - **psql 调用方式**：
   - **环境变量**：子进程的环境中去掉所有 `PG*` 变量，只放 bird_owner 的密码，超级用户密码不会传给 psql；
   - **输出**：`-o` 指向空设备，屏蔽 24 条 `setval` 的结果输出；
   - **已验证**：在本机用 agent_hq 验证过这种调用方式：正常时退出码为 0，出错时 `ON_ERROR_STOP` 使退出码为 3。
+
+### T2–T9 实现说明与自检结果（2026-12-07）
+
+- **代码**：`bird/data.py`（加载与校验）、`bird/subset.py`（smoke）、`bird/policy.py`、`bird/ex.py`、`bird/run_ex.py`、`bird/store.py`、`bird/catalog.py`，CLI 是 `eval/run_bird.py`。`load_bird.py` 没有单独建文件，功能在 `bird/data.py` 中。
+- **smoke**（`eval/bird/smoke_ids.txt`，有测试重新生成并逐字节比较）：
+  - **按库**：california_schools 5、card_games 7、codebase_community 3、debit_card_specializing 3、european_football_2 3、financial 5、formula_1 5、student_club 4、superhero 5、thrombosis_prediction 7、toxicology 3；
+  - **按难度**：challenging 45、moderate 4、simple 1。
+- **自检 1**（`eval_run 09923986-70b3-4a4e-9279-3531beacd0c5`，commit `23ade70`，工作区干净）：
+  - **结果**：500 题的 gold 全部执行成功，原样重跑一次，结果与第一次逐行相同（多重集比较）。`ex_official` 为 500/500，**剔除 0 题**，远低于 25 题的停止线。
+  - **其他数字**：gold 没有空结果；最多返回 929 行，没有超过 100000 行的；用时中位数 6 ms，最长 2,332 ms，超过 1 秒的有 7 题。
+  - **Q9**：没有"gold 加 pred 合计超过 30 秒"的题，分开计时与官方合计计时的口径在 gold 上没有差别。
+- **自检 2**（`eval_run 36c8dc36-c423-4eee-9eee-b2cadb547e9a`，commit `a7f7b58`，工作区干净）：
+  - **结果**：gold 经过 guard（BIRD 策略）后执行，482/500 = 96.4%。**被 guard 拦下 18 题，没有其他失败**。
+  - **改写**：451 题被加了 `LIMIT 100000`（G10），改写后的结果与原 gold **全部相同**（0 题不同），也没有截断。
+  - **误拦清单**（规则本身没有改，等你决定，见 Q12）：
+
+    | 规则 | 类别 | 题数 | 题目 id | 原因 |
+    |---|---|---|---|---|
+    | G09 | security | 9 | 130, 156, 314, 321, 326, 327, 329, 330, 459 | `WITH RECURSIVE`（多数用来按逗号拆分文本，156 用来生成月份序列） |
+    | G08 | repairable | 6 | 47, 107, 179, 181, 397, 457 | `COLLATE "C"`：sqlglot 把它解析为函数 `collate()`，不在白名单中 |
+    | G08 | repairable | 2 | 52, 383 | `CHR(10)` / `CHR(13)`：`chr()` 不在白名单中 |
+    | G11 | repairable | 1 | 230 | 9 个 JOIN，超过 `max_joins = 8` |
+
+- **locale**（`scripts/bird_locale_check.py`）：
+  - **按计划的定义**：12 道 gold 用到 LOWER / UPPER / INITCAP / ILIKE / ~*，其中 **2 道**（123 的 `posts.title`、137 的 `users.location`）作用在含非 ASCII 字符的列上。
+  - **实测**：把这 12 道的大小写转换参数改成 `COLLATE "und-x-icu"`（Unicode 大小写规则）重跑，**结果全部不变**。另有 108 道按文本列 ORDER BY，排序键改用 ICU 排序重跑，**结果也全部不变**。
+  - **结论**：C locale 在 500 道 gold 上**影响 0 题的结果**。
+  - **没覆盖的部分**：文本的 `<` / `>` 比较和 MIN/MAX 没有改写测试；用位置写的 `ORDER BY 1` 也不在测试范围内。
+- **语义层**（`scripts/build_bird_semantic.py`，以 bird_ro 生成，文件在 `data/bird/semantic/`，不提交）：
+  - **规模**：11 个库，schema 文本从 1,773 字符（debit_card_specializing）到 21,806 字符（european_football_2）。
+  - **说明对不上的**：798 列中有 113 列在 CSV 里说明为空。CSV 中有 1 条说明找不到对应的列（`constructors.wins`）。
+- **CI**：新增的单元测试都用合成数据；需要真实 BIRD 数据或 bird 库的测试标为 `bird_full`。T12 的合成小库（`tests/fixtures/bird_mini/`）还没做。
 
 ## 测试清单
 
@@ -211,6 +244,7 @@
 | Q9 | **超时怎么算？** 官方是 pred 和 gold 合计 30 秒墙钟时间；我们分开执行，各自 30 秒的 statement_timeout | **分开计时**，各 30 秒。gold 每轮只执行一次，结果缓存在本轮内。报告中写明与官方的差别，并统计 pred 用时超过 30 秒减去 gold 用时的题数，评估这一差别的影响 |
 | Q10 | 第 2 阶段跑的是 4 种配置还是 5 种？design 中 D 分成 D-err 和 D-all 两种 | 费用估算两种都算，即 4 种和 5 种 |
 | Q11 | gold 返回的行数超过 100000 怎么办？pred 被截断的话算错吗？ | gold 不加 LIMIT（自检时会统计行数，预计没有这么大的结果）；pred 被截断算错，并单独统计 |
+| Q12 | **自检 2 中 guard 误拦了 18 道 gold**（见“T2–T9 实现说明”）。在配置 A 的 smoke 之前要定下怎么处理：<br>(a) 规则不改，报告中写明 guard 下 EX 的上限是 96.4%；<br>(b) 只改 BIRD 策略：`max_joins` 调到 9（G11 那 1 题），不动规则；<br>(c) 改 guard 规则（要先记 ADR）：`chr()` 加入白名单；把 `COLLATE` 识别为排序子句而不是函数，可以只放行 `"C"` 这一个排序规则；BIRD 评测中放行 `WITH RECURSIVE`（这是 security 类规则） | **需要你决定。** 我的建议：(a) 作为头条口径，另外报告"不计这 18 题"的分数。如果要改，`COLLATE "C"` 和 `chr()` 风险最低；`WITH RECURSIVE` 是安全规则，建议不改 |
 
 ## 决策日志
 
@@ -228,3 +262,5 @@
 | S2-10 | 2026-12-06 | Q9：pred 和 gold 各自 30 秒，并量化与官方"合计 30 秒"口径的差别 |
 | S2-11 | 2026-12-06 | Q10：4 种和 5 种配置都估算。Q11：gold 不截断；pred 被截断算错，并单独统计 |
 | S2-12 | 2026-12-06 | 报告口径与官方一致：头条是全部题目的 `ex_official`，gold 失败按 0 分计；剔除 gold 失败题后的分数另列，附题目 id 和原因 |
+| S2-13 | 2026-12-07 | 实现细节：<br>**截断**：guard 加上或调低的 LIMIT 被填满时，pred 也算截断（算错），因为 LIMIT 100000 之下执行器永远拿不到第 100001 行；<br>**列说明**：可读列名（`column_name`）与原列名和说明都不同时，加在说明前面；<br>**示例值**：每列取前 1000 个非空行中最小的 3 个不同值；<br>**标识符**：由服务器的 `quote_ident` 加引号；<br>**detail 列**：`meta.eval_item` 新增 `detail jsonb`，由 meta_rw 执行 `scripts/migrate_meta.py` 加上，不需要超级用户 |
+| S2-14 | 2026-12-07 | 修了第 1 阶段代码中的一个缺陷：`schema/catalog.py` 的 introspect 改为读 `pg_class.relname`。原来的 `regclass::text` 会给 `"order"` 这类表名加引号，导致取不到主键和外键；Olist 的表名不受影响 |

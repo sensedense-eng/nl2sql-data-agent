@@ -300,10 +300,13 @@ psycopg 3 与 psycopg2 对 `numeric` 和 `float8` 的类型映射相同，都返
 
 - **R2（数据版本）**：
   - **已核实**：2026 题目来自 HF commit `5b256b5a`，dump 来自 2024-06 的 zip；静态检查 schema 一致。
-  - **未核实**：数据值是否一致，要等导入后跑自检 1；失败的题会逐条列出，判断属于"库的数据不同"还是"gold 自身错误"。
+  - **数据值（2026-12-07 已核实）**：自检 1 中 500 道 gold 在我们的导入上全部执行成功，结果可以复现，剔除 0 题。详见 stage2_plan“T2–T9 实现说明”。
 - **难度分层**：2026 版 92% 是 challenging，按难度分层抽 50 题会是 1 / 3 / 46，几乎等于不分层（stage2_plan Q2）。
 - **与官方排行榜的可比性**：HF 数据集卡的基线 EX 用的是官方固定提示词。我们配置 A 的提示词不同，结果只能作参考，不能直接比较。
 - **免费层数据使用**：HF 数据本身是公开的。但 Gemini 免费层的定价页写明，免费层请求会被"用于改进产品"（Used to improve our products: Yes）。我们只发送 BIRD 的公开题目和 schema，不涉及 Olist 以外的私有数据，但仍需你知悉。
+
+- **locale（2026-12-07 已实测）**：bird 库的 locale 是 `C`。8 道 gold 自己在 ORDER BY 中写了 `COLLATE "C"`，说明官方也依赖按字节排序。实测改用 ICU 的大小写规则和排序后，500 道 gold 的结果都不变（`eval/bird/locale_check.json`）。
+- **guard 与 gold 的冲突**：自检 2 中有 18 道 gold 被 guard 拦下：9 道用了 `WITH RECURSIVE`，8 道用了 `COLLATE` 或 `chr()`，1 道有 9 个 JOIN。处理方式待定（stage2_plan Q12）。
 
 ## 附录 A：sha256
 
