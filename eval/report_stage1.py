@@ -18,9 +18,12 @@ BEGIN, END = "<!-- BEGIN GENERATED: eval/report_stage1.py -->", "<!-- END GENERA
 LAYERS = ["ast", "ast_rewrite", "protocol", "db_privilege", "timeout", "rls"]
 
 
-def latest(conn, kind: str, config_name: str):
-    """Latest clean-tree run; security runs only when they covered the full case file (tests run subsets)."""
+def latest(conn, kind: str, config_name: str, n_ids: int | None = None):
+    """Latest clean-tree run that covered the full set: the whole security case file, or all n_ids signed
+    golden items (single-item reruns are listed separately by golden_reruns)."""
     full = " AND subset_spec = '{\"subset\": \"full\"}'::jsonb" if kind == "security_sql" else ""
+    if n_ids is not None:
+        full = f" AND jsonb_array_length(subset_spec->'ids') = {int(n_ids)}"
     return conn.execute(
         """SELECT eval_run_id, created_at, git_commit, n_total, n_correct, metric, llm_model, usage, config
              FROM meta.eval_run
@@ -59,7 +62,17 @@ EX_LEVELS = [("ex_set", "结果行作为**集合**相等（BIRD 官方 EX，主�
              ("ex_ordered", "结果行作为**有序列表**相等：行顺序也要一致")]
 
 
-def golden_section(row) -> list[str]:
+def golden_reruns(conn, after) -> list[tuple]:
+    """Clean-tree subset runs of the golden set after the full run (e.g. an item rerun after it was re-signed)."""
+    return conn.execute(
+        """SELECT eval_run_id, created_at, git_commit, subset_spec->'ids', metric,
+                   config->>'llm_provider', llm_model, config->>'thinking'
+             FROM meta.eval_run
+            WHERE kind = 'olist_golden' AND config_name = 'stage1' AND git_dirty = false AND metric IS NOT NULL
+              AND created_at > %s ORDER BY created_at""", (after,)).fetchall()
+
+
+def golden_section(row, reruns: list[tuple] = ()) -> list[str]:
     if row is None:
         return ["### Olist 金标题（真实 LLM）", "", "尚未运行：等待金标题签字和 LLM Key。", ""]
     run_id, created, commit, n_total, n_correct, m, model, usage, config = row
@@ -80,7 +93,32 @@ def golden_section(row) -> list[str]:
                   f"- token（{provider} / {model}）：prompt {usage.get('prompt_tokens')}，"
                   f"completion {usage.get('completion_tokens')}"
                   + ("（OpenAI 兼容接口不返回思考 token，completion 不含思考部分，按输出价计费的思考 token 未计入，"
-                     "取法见 L34 / F2）" if provider == "gemini" else ""), ""]
+                     "取法见 L34 / F2）" if provider == "gemini" else ""), ""] + rerun_lines(m, reruns)
+
+
+def rerun_lines(m: dict, reruns) -> list[str]:
+    if not reruns:
+        return []
+    latest: dict[str, bool] = {}  # item id -> ex_set of its latest rerun
+    out = ["**全量运行之后的单题重跑**（不是同一次运行，不并入上表）：", ""]
+    for run_id, created, commit, ids, rm, prov, model, think in reruns:
+        for i in ids:
+            ok = i not in rm["wrong"]
+            latest[i] = ok
+            out.append(f"- `{i}`：ex_set {'对' if ok else '错'}；eval_run `{run_id}`，{created:%Y-%m-%d %H:%M}，"
+                       f"commit `{commit[:7]}`，`{prov}` / `{model}` / `{think}`")
+    still_wrong = [i for i in m["wrong"] if not latest.get(i, False)]
+    fixed = sum(1 for i in m["wrong"] if latest.get(i))
+    newly_wrong = [i for i, ok in latest.items() if not ok and i not in m["wrong"]]
+    n_ok = m["ex_set_correct"] + fixed - len(newly_wrong)
+    return out + ["", f"- 每题取最新一次结果的合计：ex_set {n_ok}/{m['n']}"
+                  f"（仍错：{', '.join(still_wrong + newly_wrong) or '无'}）。这是拼合数字，正式报告以单次全量运行为准", ""]
+
+
+def golden(conn) -> list[str]:
+    from data_agent.evaluation.golden import load_items
+    row = latest(conn, "olist_golden", "stage1", n_ids=len(load_items()[0]))
+    return golden_section(row, golden_reruns(conn, row[1]) if row else [])
 
 
 def render() -> str:
@@ -88,7 +126,7 @@ def render() -> str:
         lines = [BEGIN, "",
                  *security_section(latest(conn, "security_sql", "guard"), "SQL 层安全集（guard + 数据库层）"),
                  *security_section(latest(conn, "security_sql", "no_guard"), "纵深防御：关闭 guard，只靠数据库层"),
-                 *golden_section(latest(conn, "olist_golden", "stage1")),
+                 *golden(conn),
                  END]
     return "\n".join(lines)
 

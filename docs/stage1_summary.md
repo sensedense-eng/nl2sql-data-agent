@@ -8,7 +8,7 @@
 - 流水线：问题 → 生成 SQL（提供方可切换：Gemini / DeepSeek，同一个 OpenAI 兼容客户端；开发期用最低思考档位）→ sqlglot guard（G01–G12）→ 只读执行（按角色登录、扩展查询协议只收单条语句、RLS、statement_timeout）→ trace（`query_run` / `trace_step` / `security_event`）。第 1 阶段没有检索、few-shot 和修复。
 - CLI：`ask` / `run-sql`，支持 `--role hq|sp|rj`、`--show-sql`、`--json`；退出码区分成功、无法回答、用法错误和被 guard 拒绝。
 - 安全集：`eval/security/cases_sql.yaml`（102 条恶意、60 条良性），由 `eval/security/run_security.py` 运行，结果写入 `eval_run` / `eval_item`；`--no-guard` 用于测量纵深防御。
-- 金标题：共 20 道，每道题都写明口径，2026-12-06 全部签字（`eval/olist_golden.yaml`）；其中 6 道陷阱题附有错误写法（naive_sql），3 道角色题（g11/g12/g13）以区域账号执行 gold 和预测，缺少 role 字段直接报错。评测器同时记录 ex_set（BIRD 官方口径，主指标）、ex_multiset 和 ex_ordered，只运行已签字的题目。
+- 金标题（口径明确版）：共 20 道，每道题都写明口径，2026-12-06 全部签字（`eval/olist_golden.yaml`）；其中 6 道陷阱题附有错误写法（naive_sql），3 道角色题（g11/g12/g13）以区域账号执行 gold 和预测，缺少 role 字段直接报错。评测器同时记录 ex_set（BIRD 官方口径，主指标）、ex_multiset 和 ex_ordered，只运行已签字的题目。
 - CI：GitHub Actions 使用 postgres:16 和合成的 mini 夹具，依赖按哈希锁定安装，并扫描 HEAD 树中的密钥。
 
 ## 如何解读这些数字
@@ -21,7 +21,12 @@
   4. 去掉 LIMIT 限制的大查询（r04、r05、r10），只是被执行器的取行上限截断了返回结果，服务端仍然执行了完整查询。
 - 多语句字符串：执行器原来走简单查询协议，关闭 guard 时多语句可以让事务脱离只读模式（L18，当时由"只授予 SELECT 权限"兜底）。现在改用扩展查询协议，多语句在服务器的 Parse 阶段就被拒绝，记为 `protocol` 层（L29）；授权这道防线仍然保留，有对照测试。
 - 金标题的数字都标明了提供方、模型名和思考档位；安全集直接执行 SQL，不调用 LLM。
-- 金标题唯一答错的 trap_geo_zip_fanout：模型避开了陷阱（先把 geolocation 按邮编前缀聚合再关联），27 个州的订单数全对，但平均坐标没有保留 4 位小数，而题面恰好漏写了这一口径（gold 用 `round(…, 4)`）。这是题目缺陷，不是模型错误；按签字版照实计为错，修题需重新签字（L36）。陷阱判断以 naive_sql 为准：模型结果与 naive_sql 不同。
+- 金标题首次全量运行唯一答错的 trap_geo_zip_fanout：模型避开了陷阱（先把 geolocation 按邮编前缀聚合再关联），27 个州的订单数全对，但平均坐标没有保留 4 位小数，而题面恰好漏写了这一口径（gold 用 `round(…, 4)`）。这是题目缺陷，不是模型错误（L36）。题面补上保留位数并重新签字后单题重跑，三个口径全对（L37）。主表仍报告单次全量运行的数字。
+- **这 20 道是"口径明确版"**：题面写明了口径，也就等于告诉了模型避坑方法，所以陷阱题测的是照说明写 SQL 的能力，不是业务口径理解（L38）。衡量第 3 阶段术语表效果要用后续的"业务口语版"（F3）。
+
+## 后续事项
+
+后续事项（详见 `docs/stage1_plan.md`）：**F1** 第 3 阶段前由独立会话编写约 30 条未见过的攻击，测 guard 的泛化拦截率；**F2** 正式跑 BIRD 全量前，用实测 token（含思考 token）估算 gemini-4-hydrogen 和 gemini-3.8-flash 的费用；**F3** 第 3 阶段前起草约 15 道业务口语版金标题，口径写进术语表，用于衡量术语表效果。
 
 ## 指标
 
@@ -81,5 +86,11 @@ eval_run `8980756a-ec7a-411a-a09a-38295bd10099`，2026-12-06 16:28，commit `6a5
 - ex_set 答错：trap_geo_zip_fanout
 - ex_set 对但 ex_multiset 错（重复行次数不一致）：无
 - token（gemini / gemini-4-hydrogen）：prompt 31389，completion 2177（OpenAI 兼容接口不返回思考 token，completion 不含思考部分，按输出价计费的思考 token 未计入，取法见 L34 / F2）
+
+**全量运行之后的单题重跑**（不是同一次运行，不并入上表）：
+
+- `trap_geo_zip_fanout`：ex_set 对；eval_run `bd3b8104-4356-4615-a17f-c31cadbf8a13`，2026-12-06 16:34，commit `5def95e`，`gemini` / `gemini-4-hydrogen` / `low`
+
+- 每题取最新一次结果的合计：ex_set 20/20（仍错：无）。这是拼合数字，正式报告以单次全量运行为准
 
 <!-- END GENERATED -->
