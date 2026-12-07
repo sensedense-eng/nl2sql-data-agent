@@ -29,6 +29,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 - 合计已花：$0.60 + $1.190 = **$1.79**。方案中剩余的 smoke 项为 +F、D-err、D-all、schema 检索。
 - hydrogen +F smoke（`02931bb1`，方案中"+F"一项，估算约 $0.70，上限 $0.93）：$0.6255；
 - 合计已花：$1.79 + $0.6255 = **$2.42**。方案中剩余的 smoke 项为 D-err、D-all、schema 检索。
+- hydrogen D-err smoke（`ec10b470`，估算约 $0.62，上限 $0.93）：$0.5989；
+- 合计已花：$2.42 + $0.5989 = **$3.01**。D-all 的 BIRD smoke 按 S3-15 不跑；方案中剩余的 smoke 项只有 schema 检索。
 
 ### DeepSeek 台账（2026-12-07 起，以你报告的余额为准）
 
@@ -40,7 +42,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | 2026-12-07 10:05–10:08 UTC | 开发 smoke：A（`0538db80`）、A+V（`5cdb91b3`），预算上限合计 0.15 | −0.0179 | `eval_run.usage`（0.0109 + 0.0069） |
 | 2026-12-07 10:38–12:04 UTC | 噪声基准：A 和 A+V 各再跑 2 次（`020524a8`、`856914f1`、`d9588758`、`ab8f972a`），预算上限合计 0.08 | −0.0240 | `eval_run.usage` |
 | 2026-12-07 13:11–13:13 UTC | 开发 smoke：+F ×3（`9191b580`、`cb70f886`、`f99c8a00`），预算上限合计 0.04，`--offpeak-only` | −0.0206 | `eval_run.usage`（0.0092 + 0.0056 + 0.0058） |
-| | **估算剩余**（假定 1.5 是今晚 smoke 之前的余额） | **≈ 1.44** | |
+| 2026-12-07 14:31–14:38 UTC | +R：BIRD D-err ×3（`d84d3f97`、`6daceca7`、`5d7d62c8`，0.0206）；Olist A ×3、D-all ×3（0.0108）；RLS 探针（0.0004），`--offpeak-only` | −0.0319 | `eval_run.usage` 和探针输出 |
+| | **估算剩余**（假定 1.5 是今晚 smoke 之前的余额） | **≈ 1.41** | |
 
 以后每次 DeepSeek 运行后在这里加一行；你再报告余额时，以你的数字为准重新起算。
 
@@ -55,11 +58,11 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T3 | A+V 测试 | 匹配单元测试；Olist 泄露测试（含阳性对照）；BIRD smoke 50 的离线召回率 | T2 | 进行中 |
 | T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较 | T1、T3 | 完成：A 40.0%，A+V 44.0%，McNemar p = 0.69，$0.018（`docs/smoke_deepseek_A_vs_AV.md`） |
 | T5 | +F few-shot（建在 A 上，S3-13） | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 已实现并评估（`bc7e1da`，F-1..F-4）：DeepSeek A 64/150 → +F 52/150（3 对不一致 6、7、5，均超过噪声最大值 4）；hydrogen 40 → 36（p = 0.125）。没有因 +F 新增的"值对、类型错"题。报告 `docs/smoke_fewshot_F.md`；**已退出累加链**（S3-15），作为负结果记录 |
-| T6 | +R 自修复 | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 未开始 |
+| T6 | +R 自修复（建在 A 上，S3-15） | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 已实现并评估（`b814c47`）：D-err 同一次运行内精确增益 DeepSeek +1/150、hydrogen +1/50，不会让题变错，修复作废 0 次；D-all 在 Olist 金标题上未触发（6 次全 20/20），RLS 探针通过。报告 `docs/smoke_repair_R.md`；是否进入累加链**等你决定**（Q3-13、Q3-14） |
 | T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 未开始 |
 | T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 未开始 |
 | T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 未开始 |
-| T10 | hydrogen 正式 smoke | A+V（已完成，负结果）、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | A+V 已完成：A 80% 对 A+V 72%，p = 0.125（`docs/smoke_noise_and_hydrogen_AV.md`）；其余各项未开始 |
+| T10 | hydrogen 正式 smoke | A+V（已完成，负结果）、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | A+V 72%、+F 72%、D-err 76%（A 80%）已完成；D-all 不在 BIRD 上跑（S3-15）；schema 检索未开始 |
 | T11 | holdout 全量 | 配置 A 450 题 1 次（$5.36）、最终配置 450 题 1 次（$6.70，以 smoke 实测替换估算后再请你确认） | T10 | 未开始 |
 | T13 | （待定）DeepSeek holdout 配对 | 最终配置确定后，考虑用 DeepSeek（思考 off、低谷时段）在 holdout 450 题上也跑"A 对最终配置"的配对比较，作为第二个模型的佐证。见 Q3-9。**届时由你确认** | T11 | 待定 |
 | T12 | 第 3 阶段小结 | 由脚本从 `meta.eval_run` 生成数字；头条是 holdout 上 A 与最终配置的配对比较 | T11 | 未开始 |
@@ -110,6 +113,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-10 | ~~多列歧义（第 21 题）~~ | 已决定（S3-13）：P1–P3 暂不实施，P1 记为后续方向 |
 | Q3-11 | ~~+F、+R 建在 A 还是 A+V 上~~ | 已决定（S3-13）：建在 A 上，A+V 退出累加链 |
 | Q3-12 | ~~+F 是否退出累加链~~ | 已决定（S3-15）：退出，作为负结果记录，不试变体 |
+| Q3-13 | D-err 是否进入累加链（最终配置 = A + D-err）；holdout 是否只跑一次 D-err，用同一次运行内的精确对照代替 A 和最终配置的两次独立运行（`docs/stage3_wrapup_proposal.md`） | 进入；holdout 按收尾建议 §2.1 |
+| Q3-14 | D-all 是否推迟到 Olist F3 再评估（金标题已饱和） | 推迟，`repair_on_empty` 默认关闭 |
 
 ## A+V 实现说明（2026-12-07）
 

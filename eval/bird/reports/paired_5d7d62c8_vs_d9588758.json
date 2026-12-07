@@ -1,0 +1,93 @@
+{
+ "n_common": 50,
+ "new_right_base_wrong": [],
+ "new_wrong_base_right": [
+  "245",
+  "251"
+ ],
+ "both_right": 20,
+ "both_wrong": [
+  "3",
+  "28",
+  "30",
+  "40",
+  "77",
+  "87",
+  "98",
+  "110",
+  "123",
+  "139",
+  "144",
+  "168",
+  "209",
+  "215",
+  "221",
+  "228",
+  "239",
+  "258",
+  "307",
+  "321",
+  "323",
+  "349",
+  "365",
+  "419",
+  "450",
+  "460",
+  "480",
+  "498"
+ ],
+ "mcnemar_exact_p": 0.5,
+ "base": {
+  "correct": 22,
+  "rate": 0.44,
+  "wilson95": [
+   0.3116,
+   0.5769
+  ]
+ },
+ "new": {
+  "correct": 20,
+  "rate": 0.4,
+  "wilson95": [
+   0.2761,
+   0.5382
+  ]
+ },
+ "only_in_base": [],
+ "only_in_new": [],
+ "base_eval_run_id": "d9588758-16ac-448f-956b-9f743e696c5f",
+ "new_eval_run_id": "5d7d62c8-f4f1-43fb-a87d-8282801d7b6d",
+ "guard_files": {
+  "src/data_agent/sql/guard.py": "adeb7a61beb6a1ffdcd9aa556a7a3439e6f74eaf",
+  "src/data_agent/bird/policy.py": "a0ac979e186ac17eead729c9733301758281bfe2"
+ },
+ "types_only": {
+  "base": [
+   "168"
+  ],
+  "new": [
+   "168"
+  ],
+  "added": [],
+  "removed": []
+ },
+ "noise_baseline": {
+  "model": "deepseek-flash",
+  "thinking": "off",
+  "flips_per_pair": [
+   4,
+   4,
+   2,
+   2,
+   3,
+   1
+  ],
+  "summary": {
+   "pairs": 6,
+   "min": 1,
+   "max": 4,
+   "mean": 2.67
+  },
+  "file": "deepseek-flash__off.json"
+ }
+}
