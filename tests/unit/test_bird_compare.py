@@ -167,3 +167,26 @@ def test_report_without_noise_baseline_has_no_section(tmp_path, monkeypatch):
 
     path, r = compare.write_report(Store(), "b", "n", out_dir=tmp_path / "out")
     assert "Noise baseline" not in path.read_text(encoding="utf-8") and "noise_baseline" not in r
+
+
+def test_report_lists_types_only_category(tmp_path, monkeypatch):
+    from data_agent.bird import compare
+    monkeypatch.setattr(compare.load_noise, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(compare.same_guard, "__defaults__", (blobs(SAME),))
+
+    class Store:
+        def git(self, rid):
+            return {"b": ("aaa1111", False), "n": ("bbb2222", False)}[rid]
+
+        def correct_map(self, rid):
+            return {"1": False, "2": False, "3": True}
+
+        def types_only(self, rid):
+            return {"b": {"1"}, "n": {"1", "2"}}[rid]
+
+        def label(self, rid):
+            return rid
+
+    path, r = compare.write_report(Store(), "b", "n", out_dir=tmp_path / "out")
+    assert r["types_only"] == {"base": ["1"], "new": ["1", "2"], "added": ["2"], "removed": []}
+    assert "New in this category with the new run: 2" in path.read_text(encoding="utf-8")

@@ -108,7 +108,7 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
 
 def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables_by_db: dict[str, tuple[str, ...]],
                    catalogs: dict[str, Any], prompts_for: Callable[[str], Any] | None = None,
-                   hints_for: Callable[[str], Any] | None = None) -> dict[str, "Pipeline"]:
+                   hints_for: Callable[[str], Any] | None = None, fewshot: Any | None = None) -> dict[str, "Pipeline"]:
     """One Pipeline per database: its catalog (English CREATE TABLE text), its guard policy, the shared
     bird_ro executor, the English prompt set and, for configuration A+V, its column value hints."""
     from data_agent.agent.pipeline import Pipeline
@@ -117,7 +117,7 @@ def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables
     return {db: Pipeline(settings, catalogs[db], llm=llm, recorder=recorder, source="eval",
                          policy=bird_policy(db, tables_by_db), executor=executor,
                          prompts=prompts_for(db) if prompts_for else BIRD,
-                         value_hints=hints_for(db) if hints_for else None)
+                         value_hints=hints_for(db) if hints_for else None, fewshot=fewshot)
             for db in sorted(catalogs)}
 
 

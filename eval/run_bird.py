@@ -76,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="pipeline: bird-gen-v1 (ours) or the official baseline template (Q6)")
     ap.add_argument("--value-hints", action="store_true",
                     help="pipeline: configuration A+V, column value hints from data/bird/values/ (stage 3)")
+    ap.add_argument("--fewshot", action="store_true",
+                    help="pipeline: configuration +F, 3 BIRD train examples by BM25 (data/bird/train/fewshot_pool.jsonl)")
     ap.add_argument("--offpeak-only", action="store_true",
                     help="pipeline: pause before any call in a peak-price window (DeepSeek); resume later")
     ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
@@ -84,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.value_hints and (args.mode != "pipeline" or args.prompt == "official"):
         raise SystemExit("--value-hints needs --mode pipeline with --prompt ours (the official template is fixed)")
+    if args.fewshot and (args.mode != "pipeline" or args.prompt == "official"):
+        raise SystemExit("--fewshot needs --mode pipeline with --prompt ours (the official template is fixed)")
     if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
         raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
 
@@ -141,9 +145,14 @@ def main(argv: list[str] | None = None) -> int:
                                          "params": next(iter(hints.values())).params,
                                          "index_sha256": {db: h.index.header["file_sha256"][:16]
                                                           for db, h in hints.items()}}
-            # A runs carry no "value_hints" key, as before stage 3, so their --resume still matches
+            fewshot = None
+            if args.fewshot:
+                from data_agent.bird.fewshot import load_fewshot
+                fewshot = load_fewshot({it.db_id for it in items})   # every evaluation database is forbidden
+                config["fewshot"] = fewshot.config()
+            # A runs carry no "value_hints" / "fewshot" key, as before stage 3, so their --resume still matches
             pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for,
-                                   hints_for)
+                                   hints_for, fewshot)
             config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
                            if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
             predictor = pipeline_predictor(pipes)
@@ -172,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only",
-               "value_hints")
+               "value_hints", "fewshot")
 
 
 def resume_mismatch(stored: dict, now: dict) -> dict:

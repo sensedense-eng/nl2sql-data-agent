@@ -60,8 +60,8 @@ def _prompt(name: str) -> str:
 def build_messages(question: str, schema_text: str, *, evidence: str = "", hints: str = "",
                    prompts: PromptSet = OLIST) -> list[dict[str, str]]:
     """Substitution is single-pass (string.Template), so `$` text inside the question, evidence, schema or
-    value hints is never expanded again. hints: the column value block (values.index, configuration A+V);
-    empty leaves the prompt byte-identical to configuration A."""
+    value hints is never expanded again. hints: blocks placed after the schema (few-shot examples for +F,
+    column values for A+V), already joined; empty leaves the prompt byte-identical to configuration A."""
     if prompts.builder is not None:
         if hints:
             raise ValueError(f"prompt set {prompts.version} builds its own messages: value hints not supported")

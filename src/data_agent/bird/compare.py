@@ -10,6 +10,9 @@ items, so only the items where they disagree carry information.
   c = len(base_only), p = min(1, 2 * P(X <= min(b, c))), X ~ Bin(b + c, 0.5). Exact rather than the
   chi-square approximation because b + c is small at smoke size.
 - secondary: each run's score with a Wilson 95% interval.
+- types only (stage 3, your instruction 2026-12-07): items scored wrong only because the value types differ
+  (ex_set holds after normalising types, ex_official fails; e.g. float vs Decimal), counted per run, with the
+  items the new run adds to and removes from this category.
 Correctness is ex_official (eval_item.correct). Only items present in both runs are compared; items in
 just one run are listed.
 
@@ -183,6 +186,12 @@ def render(r: dict[str, Any], base_label: str, new_label: str) -> str:
         lines.append(f"| {label} | {x['correct']}/{r['n_common']} | {x['rate']:.1%} | {lo:.1%} – {hi:.1%} |")
     if r["only_in_base"] or r["only_in_new"]:
         lines += ["", f"Not compared: only in base {r['only_in_base']}, only in new {r['only_in_new']}"]
+    to = r.get("types_only")
+    if to:
+        lines += ["", f"Same values, different types (ex_set holds, ex_official fails): base {len(to['base'])} — "
+                  f"{', '.join(to['base']) or '-'}; new {len(to['new'])} — {', '.join(to['new']) or '-'}. "
+                  f"New in this category with the new run: {', '.join(to['added']) or '-'}; "
+                  f"no longer in it: {', '.join(to['removed']) or '-'}."]
     nb = r.get("noise_baseline")
     if nb and nb.get("summary"):
         sm = nb["summary"]
@@ -201,6 +210,10 @@ def write_report(store: Any, base_id: uuid.UUID, new_id: uuid.UUID, out_dir: Pat
     guard_blobs = same_guard(store.git(base_id), store.git(new_id))
     r = paired(store.correct_map(base_id), store.correct_map(new_id))
     r.update({"base_eval_run_id": str(base_id), "new_eval_run_id": str(new_id), "guard_files": guard_blobs})
+    if hasattr(store, "types_only"):
+        tb, tn = store.types_only(base_id), store.types_only(new_id)
+        r["types_only"] = {"base": sorted(tb, key=_key), "new": sorted(tn, key=_key),
+                           "added": sorted(tn - tb, key=_key), "removed": sorted(tb - tn, key=_key)}
     cfg = (store.config(new_id) or {}) if hasattr(store, "config") else {}
     noise = load_noise(cfg.get("llm_model"), cfg.get("thinking"))
     if noise:

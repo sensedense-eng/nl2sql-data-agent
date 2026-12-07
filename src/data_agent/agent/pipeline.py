@@ -64,7 +64,8 @@ class Pipeline:
     def __init__(self, settings: Settings, catalog: Catalog, *, llm: LLMClient | None = None,
                  recorder: TraceRecorder | None = None, source: str = "cli",
                  policy: GuardPolicy | None = None, executor: Executor | None = None,
-                 prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None):
+                 prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
+                 fewshot: Any | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -77,6 +78,7 @@ class Pipeline:
         self._fixed_executor = executor      # not closed by close(): the caller owns it
         self.prompts = prompts
         self.value_hints = value_hints   # configuration A+V; None = configuration A
+        self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
         self._schema_text = catalog.render()
 
     def close(self) -> None:
@@ -106,7 +108,8 @@ class Pipeline:
         return {"stage": 1, "prompt_version": self.prompts.version,
                 "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
                 "thinking": getattr(self.llm, "thinking", None),
-                "temperature": getattr(self.llm, "temperature", None), "retrieval": False, "fewshot": False,
+                "temperature": getattr(self.llm, "temperature", None), "retrieval": False,
+                "fewshot": self.fewshot.config() if self.fewshot else False,
                 "value_hints": self.value_hints.config() if self.value_hints else False,
                 "repair_on_error": False, "repair_on_empty": False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
@@ -125,6 +128,14 @@ class Pipeline:
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
         hints = ""
+        blocks: list[str] = []
+        if self.fewshot is not None:
+            t = time.perf_counter()
+            fs = self.fewshot.examples(question, evidence)
+            if fs.block:
+                blocks.append(fs.block)
+            run.step("fewshot", input={"question": question, "evidence": evidence or None}, output=fs.trace(),
+                     duration_ms=_ms(t))
         if self.value_hints is not None:
             t = time.perf_counter()
             h = self.value_hints.hint(question, evidence)
@@ -132,6 +143,9 @@ class Pipeline:
             # every matched column with its values, shown or not: for "hinted but unused" and
             # "should have been hinted" analysis
             run.step("value_hints", input={"candidates": h.candidates}, output=h.trace(), duration_ms=_ms(t))
+        if hints:
+            blocks.append(hints)
+        hints = "\n\n".join(blocks)
         t0 = time.perf_counter()
         try:
             gen = generator.generate(self.llm, question, self._schema_text, evidence=evidence, hints=hints,

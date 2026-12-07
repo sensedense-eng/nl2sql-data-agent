@@ -74,6 +74,13 @@ class MetaStore:
         return {i: bool(c) for i, c in self._conn.execute(
             "SELECT item_id, correct FROM meta.eval_item WHERE eval_run_id = %s", (eval_run_id,)).fetchall()}
 
+    def types_only(self, eval_run_id: uuid.UUID) -> set[str]:
+        """Items scored wrong only because of value types: ex_official fails, ex_set (types normalised) holds,
+        e.g. float vs Decimal for the same number."""
+        return {i for (i,) in self._conn.execute(
+            "SELECT item_id FROM meta.eval_item WHERE eval_run_id = %s AND NOT correct "
+            "AND (detail->>'ex_set')::boolean", (eval_run_id,)).fetchall()}
+
     def git(self, eval_run_id: uuid.UUID) -> tuple[str | None, bool | None]:
         row = self._conn.execute("SELECT git_commit, git_dirty FROM meta.eval_run WHERE eval_run_id = %s",
                                  (eval_run_id,)).fetchone()

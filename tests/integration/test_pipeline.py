@@ -165,3 +165,27 @@ def test_value_hints_step_is_traced_and_block_reaches_prompt(settings, catalog):
         cfg = conn.execute("SELECT config->'value_hints' FROM meta.query_run WHERE run_id = %s", (r.run_id,)).fetchone()[0]
     assert out["n_columns_shown"] == 1 and out["columns"][0]["values"][0]["value"] == "Zzqx Town"
     assert cfg["version"] == "values-v1"
+
+
+def test_fewshot_step_is_traced_and_block_reaches_prompt(settings, catalog, tmp_path):
+    """+F: the picked train examples are recorded in a fewshot trace step and their block reaches the prompt."""
+    import json as _json
+    from data_agent.bird.fewshot import HEADER, load_fewshot
+    pool = tmp_path / "pool.jsonl"
+    pool.write_text(_json.dumps({"db_id": "trainshop", "question": "How many zzqx orders?", "evidence": "",
+                                 "sql": "SELECT COUNT(*) FROM orders WHERE kind = 'zzqx'"}) + "\n", encoding="utf-8")
+    llm = FakeLLM(replies=["```sql\nSELECT count(*) FROM olist.sellers\n```"])
+    with Pipeline(settings, catalog, llm=llm, recorder=TraceRecorder(settings), source="test",
+                  fewshot=load_fewshot(["olist"], pool)) as p:
+        r = p.ask("zzqx 有多少卖家？", "hq")
+    assert r.status == "ok" and r.trace_error is None
+    prompt = llm.calls[0][1]["content"]
+    assert HEADER in prompt and "SELECT COUNT(*) FROM orders WHERE kind = 'zzqx'" in prompt
+    run, steps, _ = trace_of(r.run_id)
+    assert steps[:2] == ["fewshot", "generate"]
+    with connect("meta_rw", dbname="agent_meta") as conn:
+        out = conn.execute("SELECT output FROM meta.trace_step WHERE run_id = %s AND step_type = 'fewshot'",
+                           (r.run_id,)).fetchone()[0]
+        cfg = conn.execute("SELECT config->'fewshot' FROM meta.query_run WHERE run_id = %s", (r.run_id,)).fetchone()[0]
+    assert out["examples"] == [{"pool_idx": 0, "db_id": "trainshop", "score": out["examples"][0]["score"]}]
+    assert cfg["version"] == "fewshot-v1" and cfg["pool_size"] == 1
