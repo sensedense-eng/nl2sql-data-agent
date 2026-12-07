@@ -51,7 +51,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T2 | A+V 实现 | 列值索引（BIRD 用 bird_ro；Olist 只索引未启用 RLS 的表）、匹配（精确、包含、模糊）、提示词块（约 400 token 上限）、trace 记录命中 | — | 进行中 |
 | T3 | A+V 测试 | 匹配单元测试；Olist 泄露测试（含阳性对照）；BIRD smoke 50 的离线召回率 | T2 | 进行中 |
 | T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较 | T1、T3 | 完成：A 40.0%，A+V 44.0%，McNemar p = 0.69，$0.018（`docs/smoke_deepseek_A_vs_AV.md`） |
-| T5 | +F few-shot（建在 A 上，S3-13） | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 未开始 |
+| T5 | +F few-shot（建在 A 上，S3-13） | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 准备完成：train 6,601 → 转写 6,599（失败率 0%）→ 方言过滤 5,802 → guard 5,802，泄漏 0；方案 `docs/fewshot_plan.md` **等你确认** |
 | T6 | +R 自修复 | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 未开始 |
 | T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 未开始 |
 | T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 未开始 |
