@@ -33,6 +33,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 - 合计已花：$2.42 + $0.5989 = **$3.01**。D-all 的 BIRD smoke 按 S3-15 不跑；方案中剩余的 smoke 项只有 schema 检索。
 - hydrogen holdout D-err 450 题（`ec26eb1c`，S3-16，估算约 $5.5，上限 $8）：$5.6664；
 - 合计已花：$3.01 + $5.6664 = **$8.68**。方案中剩余：schema 检索 smoke（约 $0.70）。$5 备用金未动。
+- hydrogen T7 schema 检索 smoke（`b3e1d18f`，上限 $1）：$0.5584；
+- 合计已花：$8.68 + $0.5584 = **$9.23**。$16.16 方案中的各项都已跑完；$5 备用金未动。
 
 ### DeepSeek 台账（2026-12-07 起，以你报告的余额为准）
 
@@ -48,6 +50,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | | **估算剩余**（假定 1.5 是今晚 smoke 之前的余额） | **≈ 1.41** | |
 | 2026-12-07 14:50–15:26 UTC | holdout D-err ×3（`6062224b`、`aaf66c6d`、`8d6d4fd1`），每次上限 0.15，`--offpeak-only` | −0.1930 | `eval_run.usage`（0.0694 + 0.0613 + 0.0623） |
 | | **估算剩余** | **≈ 1.21** | |
+| 2026-12-07 16:37–16:41 UTC | T7 schema 检索 smoke ×3（`1843a801`、`1b1043b4`、`69465ec3`），每次上限 0.015，`--offpeak-only` | −0.0247 | `eval_run.usage`（0.0116 + 0.0065 + 0.0067） |
+| | **估算剩余** | **≈ 1.19** | |
 
 以后每次 DeepSeek 运行后在这里加一行；你再报告余额时，以你的数字为准重新起算。
 
@@ -63,8 +67,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较 | T1、T3 | 完成：A 40.0%，A+V 44.0%，McNemar p = 0.69，$0.018（`docs/smoke_deepseek_A_vs_AV.md`） |
 | T5 | +F few-shot（建在 A 上，S3-13） | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 已实现并评估（`bc7e1da`，F-1..F-4）：DeepSeek A 64/150 → +F 52/150（3 对不一致 6、7、5，均超过噪声最大值 4）；hydrogen 40 → 36（p = 0.125）。没有因 +F 新增的"值对、类型错"题。报告 `docs/smoke_fewshot_F.md`；**已退出累加链**（S3-15），作为负结果记录 |
 | T6 | +R 自修复（建在 A 上，S3-15；D-err 进入最终配置，S3-16） | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 已实现并评估（`b814c47`）：D-err 同一次运行内精确增益 DeepSeek +1/150、hydrogen +1/50，不会让题变错，修复作废 0 次；D-all 在 Olist 金标题上未触发（6 次全 20/20），RLS 探针通过。报告 `docs/smoke_repair_R.md`；D-err 进入最终配置，D-all 推迟到 F3（S3-16） |
-| T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 未开始 |
-| T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 未开始 |
+| T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 完成（`26e23ac`，BIRD 部分）：gold 表覆盖 49/50 时 schema 只省 13.7%；A + D-err + 检索 对 A + D-err：DeepSeek 64 → 64/150，hydrogen 38 → 40（p = 0.5）；输入 token −13% 到 −16%，费用 −4% 到 −9%（DS r1 因缓存命中少 +76%）。建议不采用。报告 `docs/schema_retrieval_T7.md`；Olist 中文部分待 jieba（Q3-2） |
+| T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 完成（`58369ea`，T9 准备中补了长文本规则 `108f294`）：`docs/present_T8.md` |
 | T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 未开始 |
 | T10 | hydrogen 正式 smoke | A+V（已完成，负结果）、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | A+V 72%、+F 72%、D-err 76%（A 80%）已完成；D-all 不在 BIRD 上跑（S3-15）；schema 检索未开始 |
 | T11 | holdout 全量（S3-16） | hydrogen D-err 450 题 1 次（上限 $8），同次运行反事实口径给出 A 和 A + D-err；DeepSeek D-err 3 次（低谷，每次上限 $0.15） | T10 | 完成（`7a958af`）：hydrogen A 358/450 = 79.56% → A + D-err 360/450 = 80.00%（`ec26eb1c`，$5.666）；DeepSeek A 239、236、244 → 247、241、250（`6062224b`、`aaf66c6d`、`8d6d4fd1`，合计 $0.1930）。报告 `docs/holdout_results.md` |
