@@ -146,6 +146,13 @@ def test_report_shows_noise_baseline(tmp_path, monkeypatch):
     assert "Noise baseline (m, thinking off" in md and "3, 5" in md and "2 discordant items are within" in md
     assert r["noise_baseline"]["summary"]["max"] == 5
 
+    class OlistStore(Store):      # the BIRD noise baseline is not attached to an Olist golden comparison
+        def kind(self, rid):
+            return "olist_golden"
+
+    _, r2 = compare.write_report(OlistStore(), "b", "n", out_dir=tmp_path / "out2")
+    assert "noise_baseline" not in r2
+
 
 def test_report_without_noise_baseline_has_no_section(tmp_path, monkeypatch):
     from data_agent.bird import compare

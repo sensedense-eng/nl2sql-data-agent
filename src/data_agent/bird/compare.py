@@ -215,7 +215,9 @@ def write_report(store: Any, base_id: uuid.UUID, new_id: uuid.UUID, out_dir: Pat
         r["types_only"] = {"base": sorted(tb, key=_key), "new": sorted(tn, key=_key),
                            "added": sorted(tn - tb, key=_key), "removed": sorted(tb - tn, key=_key)}
     cfg = (store.config(new_id) or {}) if hasattr(store, "config") else {}
-    noise = load_noise(cfg.get("llm_model"), cfg.get("thinking"))
+    # the noise baselines were measured on the BIRD smoke set: not attached to other datasets (Olist golden)
+    bird = not hasattr(store, "kind") or store.kind(new_id) == "bird_ex"
+    noise = load_noise(cfg.get("llm_model"), cfg.get("thinking")) if bird else None
     if noise:
         r["noise_baseline"] = {"model": cfg.get("llm_model"), "thinking": cfg.get("thinking"),
                                "flips_per_pair": noise["flips_per_pair"], "summary": noise["summary"],

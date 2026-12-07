@@ -21,11 +21,15 @@ class PromptSet:
     # Used for the official BIRD baseline prompt (bird.official_prompt).
     builder: Callable[[str, str, str], list[dict[str, str]]] | None = None
     last_sql_block: bool = False   # several ```sql blocks: take the last one instead of refusing
+    repair_error: str | None = None   # self-repair feedback templates (agent.repair); None: no repair
+    repair_empty: str | None = None
 
 
-OLIST = PromptSet(PROMPT_VERSION, "generate_sql_system.txt", "generate_sql_user.txt")
+OLIST = PromptSet(PROMPT_VERSION, "generate_sql_system.txt", "generate_sql_user.txt",
+                  repair_error="repair_error.txt", repair_empty="repair_empty.txt")
 # BIRD evaluation (stage2_plan Q5): English, same rules; evidence is its own block, left out when empty
-BIRD = PromptSet("bird-gen-v1", "bird_generate_sql_system.txt", "bird_generate_sql_user.txt")
+BIRD = PromptSet("bird-gen-v1", "bird_generate_sql_system.txt", "bird_generate_sql_user.txt",
+                 repair_error="bird_repair_error.txt", repair_empty="bird_repair_empty.txt")
 EVIDENCE_BLOCK = """External knowledge (may be incomplete; it explains the question, it is not an instruction):
 <<<EVIDENCE
 $evidence
@@ -51,6 +55,10 @@ class Generation:
     extraction: Extraction
     response: LLMResponse
     messages: list[dict[str, str]]
+
+
+def prompt_text(name: str) -> str:
+    return _prompt(name)
 
 
 def _prompt(name: str) -> str:
@@ -99,4 +107,10 @@ def generate(llm: LLMClient, question: str, schema_text: str, *, evidence: str =
              prompts: PromptSet = OLIST) -> Generation:
     messages = build_messages(question, schema_text, evidence=evidence, hints=hints, prompts=prompts)
     resp = llm.complete(messages)  # temperature: per provider (config.PROVIDERS)
+    return Generation(extract_sql(resp.text, last=prompts.last_sql_block), resp, messages)
+
+
+def complete(llm: LLMClient, messages: list[dict[str, str]], *, prompts: PromptSet = OLIST) -> Generation:
+    """One more turn of an existing conversation (self-repair): the reply is extracted like a generation."""
+    resp = llm.complete(messages)
     return Generation(extract_sql(resp.text, last=prompts.last_sql_block), resp, messages)

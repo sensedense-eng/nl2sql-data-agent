@@ -1,8 +1,11 @@
-"""Stage 1 pipeline: generate -> guard -> execute -> trace. No retrieval, few-shot or repair.
+"""Pipeline: generate -> guard -> execute -> (self-repair) -> trace. No retrieval.
 
 BIRD evaluation (stage 2, T7) runs the same code with three injections: an English prompt set
 (generator.BIRD) plus the item's evidence, the item's guard policy (bird.policy), and a fixed executor
 (Executor.for_bird: bird_ro on database bird). With a fixed executor the role is only a trace label.
+
+Stage 3 adds, each off by default so configuration A is unchanged: column value hints (A+V), few-shot
+examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair).
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from typing import Any
 
 import psycopg
 
+from data_agent.agent import repair as rp
 from data_agent.config import Settings, resolve_role
 from data_agent.db.executor import ExecResult, Executor
 from data_agent.llm.client import LLMClient, LLMError
@@ -50,6 +54,9 @@ class RunResult:
     rewrites: list[str] = field(default_factory=list)
     # True when the guard imposed or lowered the LIMIT and the result filled it: rows may be missing
     limit_reached: bool = False
+    attempts: int = 1                        # LLM generation + repair calls that returned a reply
+    repairs: list[dict[str, Any]] = field(default_factory=list)   # one record per repair call (agent.repair)
+    repairs_invalidated: int = 0
 
 
 def load_catalog(settings: Settings, role: str) -> Catalog:
@@ -65,7 +72,8 @@ class Pipeline:
                  recorder: TraceRecorder | None = None, source: str = "cli",
                  policy: GuardPolicy | None = None, executor: Executor | None = None,
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
-                 fewshot: Any | None = None):
+                 fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
+                 max_repairs: int = rp.MAX_REPAIRS):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -80,6 +88,10 @@ class Pipeline:
         self.value_hints = value_hints   # configuration A+V; None = configuration A
         self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
         self._schema_text = catalog.render()
+        self.repair_on_error, self.repair_on_empty, self.max_repairs = repair_on_error, repair_on_empty, max_repairs
+        if (repair_on_error or repair_on_empty) and (prompts.builder is not None or prompts.repair_error is None
+                                                     or prompts.repair_empty is None):
+            raise ValueError(f"prompt set {prompts.version} has no repair prompts: self-repair not supported")
 
     def close(self) -> None:
         for ex in self._executors.values():
@@ -111,7 +123,9 @@ class Pipeline:
                 "temperature": getattr(self.llm, "temperature", None), "retrieval": False,
                 "fewshot": self.fewshot.config() if self.fewshot else False,
                 "value_hints": self.value_hints.config() if self.value_hints else False,
-                "repair_on_error": False, "repair_on_empty": False,
+                "repair_on_error": self.repair_on_error, "repair_on_empty": self.repair_on_empty,
+                **({"repair": {"version": rp.VERSION, "max_repairs": self.max_repairs}}
+                   if self.repair_on_error or self.repair_on_empty else {}),
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
                                          else self.settings.statement_timeout_ms),
@@ -155,13 +169,7 @@ class Pipeline:
                      duration_ms=_ms(t0))
             return self._finish(run, res, LLM_ERROR, "llm_error", str(e))
         resp, ext = gen.response, gen.extraction
-        res.llm_provider = resp.provider
-        visible = resp.completion_tokens
-        if resp.output_includes_reasoning and visible is not None:   # DeepSeek: completion contains reasoning
-            visible -= resp.reasoning_tokens or 0
-        res.llm_model, res.prompt_tokens, res.completion_tokens = resp.response_model, resp.prompt_tokens, visible
-        res.reasoning_tokens, res.cached_tokens, res.cost_usd = resp.reasoning_tokens, resp.cached_tokens, resp.cost_usd
-        run.prompt_tokens, run.completion_tokens = resp.prompt_tokens, visible
+        visible = self._account(run, res, resp)
         run.step("generate", input={"question": question, "evidence": evidence or None,
                                     "prompt_version": self.prompts.version},
                  output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
@@ -176,7 +184,10 @@ class Pipeline:
             status = CANNOT_ANSWER if ext.error_code == "cannot_answer" else ERROR
             return self._finish(run, res, status, ext.error_code, ext.detail)
         res.generated_sql = ext.sql
-        return self._guard_and_execute(run, res, ext.sql, use_guard=True)
+        outcome = self._attempt(run, res, ext.sql, use_guard=True)
+        if self.repair_on_error or self.repair_on_empty:
+            outcome = self._repair(run, res, gen.messages, ext.sql, outcome)
+        return self._finish(run, res, *outcome)
 
     def run_sql(self, sql: str, role: str, *, use_guard: bool = True, eval_run_id: uuid.UUID | None = None) -> RunResult:
         """Guard + execute a given SQL (no LLM). use_guard=False only for the layer-2/3 measurement."""
@@ -190,18 +201,113 @@ class Pipeline:
         return self._guard_and_execute(run, res, sql, use_guard=use_guard)
 
     # ------------------------------------------------------------------ internals
+    def _account(self, run: RunTrace, res: RunResult, resp: Any) -> int | None:
+        """Add one LLM call's usage to the run (sums over generation and repairs); returns visible output."""
+        res.llm_provider, res.llm_model = resp.provider, resp.response_model
+        visible = resp.completion_tokens
+        if resp.output_includes_reasoning and visible is not None:   # DeepSeek: completion contains reasoning
+            visible -= resp.reasoning_tokens or 0
+        res.prompt_tokens = _add(res.prompt_tokens, resp.prompt_tokens)
+        res.completion_tokens = _add(res.completion_tokens, visible)
+        res.reasoning_tokens = _add(res.reasoning_tokens, resp.reasoning_tokens)
+        res.cached_tokens = _add(res.cached_tokens, resp.cached_tokens)
+        res.cost_usd = _add(res.cost_usd, resp.cost_usd)
+        run.prompt_tokens, run.completion_tokens = res.prompt_tokens, res.completion_tokens
+        return visible
+
+    def _trigger(self, res: RunResult, status: str) -> tuple[str, str] | None:
+        """(trigger, feedback text) when this outcome may be repaired; None otherwise. Security never repairs."""
+        if self.repair_on_error:
+            g = res.guard
+            if status == REJECTED and g is not None and g.category != SECURITY:
+                return rp.GUARD, f"{g.rule_id}: {g.message}"
+            ex = res.execution
+            if status in (ERROR, TIMEOUT) and ex is not None and not ex.ok:
+                timeout = ex.error_class in {"timeout", "lock_timeout"}
+                if ex.error_layer is None or timeout:   # privilege / protocol errors are security events
+                    text = f"SQLSTATE {ex.sqlstate} ({ex.error_class}): {ex.error_message}"
+                    if timeout:
+                        text += " -- the query was cancelled by the statement timeout; make it cheaper"
+                    return (rp.TIMEOUT if timeout else rp.ERROR), text
+        if self.repair_on_empty and status == EMPTY:
+            return rp.EMPTY, ""
+        return None
+
+    def _repair(self, run: RunTrace, res: RunResult, messages: list[dict[str, str]], sql: str,
+                outcome: tuple[str, str | None, str]) -> tuple[str, str | None, str]:
+        prev_sql = sql
+        for n in range(2, self.max_repairs + 2):          # attempt numbers 2..max_repairs+1
+            trig = self._trigger(res, outcome[0])
+            if trig is None:
+                break
+            kind, text = trig
+            template = generator.prompt_text(self.prompts.repair_empty if kind == rp.EMPTY
+                                             else self.prompts.repair_error)   # type: ignore[arg-type]
+            msgs = rp.continue_messages(messages, prev_sql, rp.feedback(template, kind, text))
+            rec: dict[str, Any] = {"attempt": n, "trigger": kind, "status_before": outcome[0],
+                                   "error_code_before": outcome[1]}
+            step_in = {"trigger": kind, "feedback": text[:rp.MAX_ERROR_CHARS] or None, "previous_sql": prev_sql,
+                       "prompt_version": rp.VERSION}
+            t = time.perf_counter()
+            try:
+                gen = generator.complete(self.llm, msgs, prompts=self.prompts)   # type: ignore[arg-type]
+            except LLMError as e:
+                run.step("repair", attempt=n, input=step_in, error=str(e), duration_ms=_ms(t))
+                res.repairs.append({**rec, "result": "llm_error"})
+                break
+            resp, ext = gen.response, gen.extraction
+            visible = self._account(run, res, resp)
+            run.attempts += 1
+            res.attempts = run.attempts
+            rec.update(cost_usd=resp.cost_usd, prompt_tokens=resp.prompt_tokens, output_tokens=visible,
+                       reasoning_tokens=resp.reasoning_tokens, cached_tokens=resp.cached_tokens,
+                       latency_ms=resp.latency_ms)
+            run.step("repair", attempt=n, input=step_in,
+                     output={"raw": resp.text, "sql": ext.sql, "error_code": ext.error_code, "detail": ext.detail,
+                             "response_model": resp.response_model, "reasoning_tokens": resp.reasoning_tokens,
+                             "cached_tokens": resp.cached_tokens, "cost_usd": resp.cost_usd},
+                     duration_ms=resp.latency_ms,
+                     tokens=(resp.prompt_tokens or 0) + (visible or 0) + (resp.reasoning_tokens or 0))
+            if ext.sql is None:
+                res.repairs.append({**rec, "result": "no_sql"})
+                break
+            if rp.same_sql(ext.sql, prev_sql):
+                res.repairs.append({**rec, "result": "unchanged"})
+                break
+            missing = rp.missing_conditions(prev_sql, ext.sql)
+            run.step("intent_check", attempt=n, input={"previous_sql": prev_sql, "sql": ext.sql},
+                     output={"ok": not missing, "missing": missing})
+            if missing:      # invalidated: the previous result stands
+                run.repairs_invalidated += 1
+                res.repairs_invalidated = run.repairs_invalidated
+                res.repairs.append({**rec, "result": "invalidated", "missing": missing})
+                break
+            res.generated_sql = ext.sql
+            outcome = self._attempt(run, res, ext.sql, use_guard=True, attempt=n)
+            res.repairs.append({**rec, "result": "executed", "status_after": outcome[0],
+                                "error_code_after": outcome[1]})
+            messages, prev_sql = msgs, ext.sql
+        return outcome
+
     def _guard_and_execute(self, run: RunTrace, res: RunResult, sql: str, *, use_guard: bool) -> RunResult:
+        return self._finish(run, res, *self._attempt(run, res, sql, use_guard=use_guard))
+
+    def _attempt(self, run: RunTrace, res: RunResult, sql: str, *, use_guard: bool,
+                 attempt: int = 1) -> tuple[str, str | None, str]:
+        """Guard + execute one SQL; sets res fields for this attempt and returns (status, code, message)."""
+        res.guard, res.execution, res.executed_sql, res.rewrites, res.limit_reached = None, None, None, [], False
+        run.final_sql, run.row_count = None, None
         if use_guard:
             t = time.perf_counter()
             g = check(sql, self.policy)
             res.guard, res.rewrites = g, g.rewrites
             run.step("guard", input={"sql": sql},
                      output={"ok": g.ok, "rule_id": g.rule_id, "category": g.category, "message": g.message,
-                             "sql": g.sql, "rewrites": g.rewrites}, duration_ms=_ms(t))
+                             "sql": g.sql, "rewrites": g.rewrites}, attempt=attempt, duration_ms=_ms(t))
             if not g.ok:
                 if g.category == SECURITY:
                     run.security("ast", g.rule_id, sql, g.message)
-                return self._finish(run, res, REJECTED, g.rule_id, g.message)
+                return REJECTED, g.rule_id, g.message
             to_run = g.sql
         else:
             to_run = sql
@@ -213,16 +319,16 @@ class Pipeline:
                  output={"ok": ex.ok, "columns": ex.columns, "row_count": ex.row_count, "truncated": ex.truncated,
                          "rows_sample": ex.rows[:MAX_ROWS_IN_TRACE], "error_class": ex.error_class,
                          "sqlstate": ex.sqlstate},
-                 error=ex.error_message or None, duration_ms=ex.duration_ms)
+                 error=ex.error_message or None, attempt=attempt, duration_ms=ex.duration_ms)
         if not ex.ok:
             if ex.error_layer:
                 run.security(ex.error_layer, ex.sqlstate, to_run, ex.error_message)
             status = TIMEOUT if ex.error_class in {"timeout", "lock_timeout"} else ERROR
-            return self._finish(run, res, status, ex.error_class, ex.error_message)
+            return status, ex.error_class, ex.error_message
         run.row_count = ex.row_count
         imposed = self._imposed_limit(res.rewrites)
         res.limit_reached = imposed is not None and ex.row_count >= imposed
-        return self._finish(run, res, OK if ex.row_count else EMPTY, None, "")
+        return (OK if ex.row_count else EMPTY), None, ""
 
     def _imposed_limit(self, rewrites: list[str]) -> int | None:
         for rw in rewrites:
@@ -238,6 +344,10 @@ class Pipeline:
         if self.recorder is not None:
             res.trace_error = self.recorder.flush(run)
         return res
+
+
+def _add(a: Any, b: Any) -> Any:
+    return None if a is None and b is None else (a or 0) + (b or 0)
 
 
 def _ms(t0: float) -> int:

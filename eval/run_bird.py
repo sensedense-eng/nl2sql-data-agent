@@ -78,6 +78,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="pipeline: configuration A+V, column value hints from data/bird/values/ (stage 3)")
     ap.add_argument("--fewshot", action="store_true",
                     help="pipeline: configuration +F, 3 BIRD train examples by BM25 (data/bird/train/fewshot_pool.jsonl)")
+    ap.add_argument("--repair-on-error", action="store_true",
+                    help="pipeline: configuration D-err, self-repair after an execution error, timeout or repairable "
+                         "guard rejection (at most 2 repairs; agent.repair)")
+    ap.add_argument("--repair-on-empty", action="store_true",
+                    help="pipeline: also repair empty results (D-all; evaluated on Olist only, S3-15)")
     ap.add_argument("--offpeak-only", action="store_true",
                     help="pipeline: pause before any call in a peak-price window (DeepSeek); resume later")
     ap.add_argument("--thinking", help="pipeline: thinking level (gemini: minimal..xhigh; deepseek: off/low/high/max)")
@@ -88,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--value-hints needs --mode pipeline with --prompt ours (the official template is fixed)")
     if args.fewshot and (args.mode != "pipeline" or args.prompt == "official"):
         raise SystemExit("--fewshot needs --mode pipeline with --prompt ours (the official template is fixed)")
+    if (args.repair_on_error or args.repair_on_empty) and (args.mode != "pipeline" or args.prompt == "official"):
+        raise SystemExit("--repair-* needs --mode pipeline with --prompt ours")
     if args.mode == "pipeline" and (args.budget_usd is None or args.budget_usd <= 0):
         raise SystemExit("pipeline mode makes paid LLM calls: --budget-usd is required")
 
@@ -151,8 +158,13 @@ def main(argv: list[str] | None = None) -> int:
                 fewshot = load_fewshot({it.db_id for it in items})   # every evaluation database is forbidden
                 config["fewshot"] = fewshot.config()
             # A runs carry no "value_hints" / "fewshot" key, as before stage 3, so their --resume still matches
+            repair = args.repair_on_error or args.repair_on_empty
+            if repair:
+                from data_agent.agent import repair as rp
+                config["repair"] = {"version": rp.VERSION, "max_repairs": rp.MAX_REPAIRS,
+                                    "on_error": args.repair_on_error, "on_empty": args.repair_on_empty}
             pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for,
-                                   hints_for, fewshot)
+                                   hints_for, fewshot, args.repair_on_error, args.repair_on_empty)
             config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
                            if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
             predictor = pipeline_predictor(pipes)
@@ -181,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only",
-               "value_hints", "fewshot")
+               "value_hints", "fewshot", "repair")
 
 
 def resume_mismatch(stored: dict, now: dict) -> dict:
@@ -220,7 +232,11 @@ def pipeline_llm(settings, args, store, n_items):  # type: ignore[no-untyped-def
                     prior.cached_tokens += u.get("cached_tokens") or 0
                     prior.cost_usd += u["cost_usd"]
                     prior.max_call_usd = max(prior.max_call_usd, u["cost_usd"])
-    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items, prior,
+    # a repair configuration may make up to 1 + MAX_REPAIRS calls per item
+    from data_agent.agent.repair import MAX_REPAIRS
+    calls_per_item = 1 + (MAX_REPAIRS if (getattr(args, "repair_on_error", False)
+                                          or getattr(args, "repair_on_empty", False)) else 0)
+    llm = BudgetedLLM(client, price, args.budget_usd, args.max_calls or n_items * calls_per_item, prior,
                       offpeak_only=args.offpeak_only)
     llm.check()   # refuse to start when the carried-over spend already reaches a limit
     extra = {"llm_client": kind, "llm_model": client.model, "thinking": client.thinking,
