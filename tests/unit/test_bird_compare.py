@@ -102,3 +102,68 @@ def test_git_blob_reads_the_repository():
         pytest.skip("not a git checkout")
     assert all(git_blob(head, p) for p in GUARD_FILES)
     assert git_blob("0" * 40, GUARD_FILES[0]) is None
+
+
+def test_noise_baseline_counts_flips_per_pair():
+    from data_agent.bird.compare import noise_baseline
+    r1 = {"1": True, "2": False, "3": True}
+    r2 = {"1": True, "2": True, "3": True}
+    r3 = {"1": False, "2": False, "3": True}
+    nb = noise_baseline({"A": [("x", r1), ("y", r2), ("z", r3)], "B": [("u", r1), ("v", r1)]})
+    a = nb["configs"]["A"]
+    assert a["correct"] == [2, 3, 1]
+    assert [p["flips"] for p in a["pairs"]] == [1, 1, 2]       # x-y, x-z, y-z
+    assert a["items_ever_flipped"] == ["1", "2"]
+    assert nb["flips_per_pair"] == [1, 1, 2, 0]
+    assert nb["summary"] == {"pairs": 4, "min": 0, "max": 2, "mean": 1.0}
+
+
+def test_report_shows_noise_baseline(tmp_path, monkeypatch):
+    import json as _json
+    from data_agent.bird import compare
+    (tmp_path / "m__off.json").write_text(_json.dumps({"flips_per_pair": [3, 5], "summary":
+                                                       {"pairs": 2, "min": 3, "max": 5, "mean": 4.0}}))
+    monkeypatch.setattr(compare, "NOISE_DIR", tmp_path)
+    monkeypatch.setattr(compare.load_noise, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(compare.noise_path, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(compare.same_guard, "__defaults__", (blobs(SAME),))
+
+    class Store:
+        def git(self, rid):
+            return {"b": ("aaa1111", False), "n": ("bbb2222", False)}[rid]
+
+        def correct_map(self, rid):
+            return {"b": {"1": True, "2": False}, "n": {"1": False, "2": True}}[rid]
+
+        def config(self, rid):
+            return {"llm_model": "m", "thinking": "off"}
+
+        def label(self, rid):
+            return rid
+
+    path, r = compare.write_report(Store(), "b", "n", out_dir=tmp_path / "out")
+    md = path.read_text(encoding="utf-8")
+    assert "Noise baseline (m, thinking off" in md and "3, 5" in md and "2 discordant items are within" in md
+    assert r["noise_baseline"]["summary"]["max"] == 5
+
+
+def test_report_without_noise_baseline_has_no_section(tmp_path, monkeypatch):
+    from data_agent.bird import compare
+    monkeypatch.setattr(compare.load_noise, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(compare.same_guard, "__defaults__", (blobs(SAME),))
+
+    class Store:
+        def git(self, rid):
+            return {"b": ("aaa1111", False), "n": ("bbb2222", False)}[rid]
+
+        def correct_map(self, rid):
+            return {"1": True}
+
+        def config(self, rid):
+            return {"llm_model": "other", "thinking": "low"}
+
+        def label(self, rid):
+            return rid
+
+    path, r = compare.write_report(Store(), "b", "n", out_dir=tmp_path / "out")
+    assert "Noise baseline" not in path.read_text(encoding="utf-8") and "noise_baseline" not in r
