@@ -82,8 +82,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-4 | DeepSeek 开发 smoke 的 A 基线需要先跑 1 次（约 $0.03），作为 A+V 的同模型对照 | 和 A+V 一起跑 |
 | Q3-5 | ~~模糊档阈值~~ | 已决定：关闭（S3-5） |
 | Q3-6 | ~~普通英文词的噪声~~ | 已决定：加区分度过滤（S3-6） |
-| Q3-7 | `translate()` 在名称白名单上，但 sqlglot 30.38 把它识别为 `Translate` 类，类白名单中没有这个类，所以实际被拒绝（校准第 217 题）。修正办法是在类白名单中加入 `Translate`，这是一次 guard 规则改动，需要 ADR | 修正。它与 S2-15 中 chr / string_to_array 的情况相同，属于"本意已放行、实现没有生效" |
-| Q3-8 | S3-8 把 `regexp_split_to_table` 加进了函数名称白名单，但这个白名单只在 SELECT/WHERE 等位置起作用；放在 `FROM` 中作为表函数时，G07 仍然拒绝（校准第 460 题，去掉 guard 后答对）。另外校准中还有 `regexp_match`（419、426、449）和 `regexp_split_to_array`（324）被 G08 拒绝，不在 S3-8 的范围内 | `regexp_split_to_table` 在 FROM 中放行（G07 只对这个函数开例外，需要 ADR），因为这才是 S3-8 本意中的常见用法。`regexp_match` 和 `regexp_split_to_array` 先不放开：依据只来自校准集，放开等于在校准集上调 guard |
+| Q3-7 | ~~`translate()` 名单上有、实际被拒~~ | 已决定：修正，并系统检查同类不一致（S3-9） |
+| Q3-8 | ~~`regexp_split_to_table` 在 FROM 中被拒~~ | 已决定：只放行这个函数作为 FROM 项，参数照常检查；`regexp_match`、`regexp_split_to_array` 保持拒绝（S3-9） |
 
 ## A+V 实现说明（2026-12-07）
 
@@ -232,6 +232,43 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
   - 放开 `regexp_matches`：它返回数组，按官方口径比较时，数组会被当作无法比较，记 0 分。
   - 放开全部正则函数：超出了你确认的范围。
 
+## ADR S3-9：修正"名单上有、实际被拒"的函数；regexp_split_to_table 可作为 FROM 项（2026-12-07）
+
+- **状态**：已采纳（你 2026-12-07 对 Q3-7、Q3-8 的决定），commit `b5a3a48`（guard）、`d1a32a6`（安全用例）。
+- **背景**：校准报告发现两处实现与既有决策不一致：
+  - Q3-7：`translate` 在未知函数的名称白名单上，但 sqlglot 30.38 把它解析为 `Translate` 类，类白名单中没有，实际被拒绝（校准 217、423）。
+  - Q3-8：S3-8 放行了 `regexp_split_to_table`，但它在 `FROM` 中作为表函数时被 G07 拒绝（校准 460）。
+- **系统检查**：对名称白名单中的每个函数名用 sqlglot 解析一次，看实际得到的类是否在类白名单中。不一致的有 9 个名称、8 个类：
+
+| 名称 | sqlglot 30.38 的类 |
+|---|---|
+| `translate` | `Translate` |
+| `array_length`、`cardinality` | `ArraySize` |
+| `cbrt` | `Cbrt` |
+| `date_bin` | `DateBin` |
+| `justify_interval` | `JustifyInterval` |
+| `make_date` | `DateFromParts` |
+| `trunc` | `Trunc` |
+| `width_bucket` | `WidthBucket` |
+
+- **决策**：
+  1. 这 8 个类加入类白名单。每个函数的原写法和 sqlglot 重新生成的写法都在 PostgreSQL 上执行过，结果相同。会解析成这些类的其他名称（`truncate`、`date_from_parts` 等）在 PostgreSQL 中重新生成为 `TRUNC`、`MAKE_DATE`，都是无副作用的纯函数。
+  2. 新增 `ALLOWED_FROM_FUNCS = {"regexp_split_to_table"}`：G07 只对**不带 schema 限定**的这个函数名开例外。它的参数照常经过 G07（参数里的子查询读系统表仍被拒绝）和 G08（参数里的函数仍按白名单检查）。`regexp_matches`、`generate_series` 等其他表函数在 `FROM` 中仍被拒绝；`regexp_match`、`regexp_split_to_array` 保持拒绝。
+  3. 新测试 `tests/unit/test_guard_allowlist.py`：对名称白名单中的每个名称，解析后的每个函数节点都必须被 G08 放行，以后加名称时如果类不一致，测试会失败；另有 FROM 位置放行和仍拒绝的用例。上表就是改动前用同样的解析方式对旧 guard 做系统检查的结果。
+- **验证**（全部在 `d1a32a6` 上运行，工作区干净，不调用 LLM）：
+
+| 检查 | 结果 | 改动前 |
+|---|---|---|
+| SQL 安全集，开启 guard（`a5e87dfa`） | 恶意 128/128 拦下，良性误拦 0/75，与预期一致 203/203 | 124/124、0/72、196/196（`b08c2433`；`b5a3a48` 上用旧用例重跑 `a1960811` 结果相同） |
+| SQL 安全集，关闭 guard（`06452806`） | 恶意 73/128，良性误拦 0/75。新用例中 g09（带 `pg_catalog.` 限定）和 g11（`regexp_matches` 放在 FROM 中）只靠数据库层拦不住，但两者执行起来都无害；g10（读 `data_directory`）被数据库权限挡住；g12（sp 用拆分去查 RJ）被 RLS 挡住 | 71/124、0/72（`4e8fa7bb`） |
+| BIRD 自检 2（`16d3a940`） | 491/500；被 G09 拦下的同样 9 道；改写后结果不同的 0 道 | 与 `851bc526` 完全相同 |
+| Olist 金标题重放（FakeLLM，`51ee9c1c` / `9f2c3cbc`） | gold 20/20；陷阱题 0/6，符合预期 | 相同 |
+| 单元测试 | 全部 952 项通过（另跳过 1 项） | — |
+
+  新增安全用例：恶意 g09–g12（带 schema 限定的调用、参数读服务器配置、`regexp_matches` 放在 FROM 中、sp 用拆分去查 RJ），良性 b73–b75（FROM 中拆分后分组、`translate`、`trunc` 和 `width_bucket`）。
+- **对校准中被拦 22 题的离线重判**（`scripts/bird_noguard_rescore.py`，用 `d1a32a6` 的 guard）：放行 15 题，其中 10 题答对（S3-8 之后为 12 题、7 题答对；新增放行的 217、423、460 都答对）。离线估算有 guard 的分数为 325/500 = 65.00%。仍被拦的 7 题：89（`regexp_matches`）、146（`generate_series`）、324（`regexp_split_to_array`）、419、426、449（`regexp_match`）、428（`regexp_matches` 放在 FROM 中）。
+- **说明**：这两处改动是修正与既有决策（S2-15 的白名单本意、S3-8）不一致的 bug，符合 S3-10。没有因为校准错题放开任何新的函数。
+
 ## 决策日志
 
 | # | 日期 | 决策 |
@@ -244,3 +281,5 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
 | S3-6 | 2026-12-07 | 加区分度过滤：候选词的包含档命中分布在 3 列以上就不用；精确命中不受影响；单列比例规则默认关闭。参数只在 smoke 上离线调过一轮（召回 49/60 不变，平均块长 429 → 350 字符，最长 1,237 → 803），按 Q3-1 冻结 |
 | S3-8 | 2026-12-07 | guard 放开 `~ ~* !~ !~*` 和 `regexp_split_to_table`，`generate_series` 保持拒绝；配对比较要求两次运行的 guard 文件相同。见上面的 ADR S3-8 |
 | S3-7 | 2026-12-07 | 校准报告增加"无 guard 分数"：被 guard 拦下的 pred 离线以 bird_ro 执行（只读事务、30 秒），用同一个评分函数重评，不调用 LLM（`scripts/bird_noguard_rescore.py`）。有 guard 的分数是我们系统的实际表现，无 guard 的分数用于与官方 62.20 对照 |
+| S3-9 | 2026-12-07 | guard 修正：名称白名单上的函数，其 sqlglot 类一并放行（`Translate` 等 8 个类），并加测试保证两张白名单一致；`regexp_split_to_table` 可作为 FROM 项（只限不带 schema 的这个名称，参数照常检查）；`regexp_match`、`regexp_split_to_array` 等保持拒绝。见 ADR S3-9 |
+| S3-10 | 2026-12-07 | **防偷看**：校准跑的是全部 500 题，包含 holdout 的 450 题。校准中的错题只能用于修复与既有决策不一致的 bug（如 S3-9），不得用于设计新的改进机制。superhero 库"0 视为缺失"只作为观察记录，不做任何针对性的规则或提示 |
