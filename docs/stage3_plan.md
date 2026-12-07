@@ -254,7 +254,7 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
 - **决策**：
   1. 这 8 个类加入类白名单。每个函数的原写法和 sqlglot 重新生成的写法都在 PostgreSQL 上执行过，结果相同。会解析成这些类的其他名称（`truncate`、`date_from_parts` 等）在 PostgreSQL 中重新生成为 `TRUNC`、`MAKE_DATE`，都是无副作用的纯函数。
   2. 新增 `ALLOWED_FROM_FUNCS = {"regexp_split_to_table"}`：G07 只对**不带 schema 限定**的这个函数名开例外。它的参数照常经过 G07（参数里的子查询读系统表仍被拒绝）和 G08（参数里的函数仍按白名单检查）。`regexp_matches`、`generate_series` 等其他表函数在 `FROM` 中仍被拒绝；`regexp_match`、`regexp_split_to_array` 保持拒绝。
-  3. 新测试 `tests/unit/test_guard_allowlist.py`：对名称白名单中的每个名称，解析后的每个函数节点都必须被 G08 放行，以后加名称时如果类不一致，测试会失败；另有 FROM 位置放行和仍拒绝的用例。上表就是改动前用同样的解析方式对旧 guard 做系统检查的结果。
+  3. 新测试 `tests/unit/test_guard_allowlist.py`：对名称白名单中的每个名称，解析后的每个函数节点都必须被 G08 放行，以后加名称时如果类不一致，测试会失败；另有 FROM 位置放行和仍拒绝的用例。上表就是改动前用同样的解析方式对旧 guard 做系统检查的结果。回归检查：把新测试文件放到改动前的 guard（`b5a3a48~1`）上运行，20 项失败、35 项通过；其中一致性测试正好在上表 9 个名称上失败。另有 TRUNCATE 测试：`TRUNCATE orders`、`TRUNCATE TABLE orders`、`TRUNCATE olist.orders` 都被 G04 拒绝（security）；`trunc(...)`、`truncate(...)` 只在表达式中放行（重新生成为 `TRUNC(...)`），放在 FROM 中被 G07 拒绝（commit `f885081`）。
 - **验证**（全部在 `d1a32a6` 上运行，工作区干净，不调用 LLM）：
 
 | 检查 | 结果 | 改动前 |
