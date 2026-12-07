@@ -77,7 +77,8 @@ class Pipeline:
                  policy: GuardPolicy | None = None, executor: Executor | None = None,
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
-                 max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None):
+                 max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
+                 dbname: str = "olist"):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -93,6 +94,9 @@ class Pipeline:
         self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
         self._schema_text = catalog.render()
         self.presenter = presenter
+        if dbname not in OLIST_DATABASES:
+            raise ValueError(f"dbname {dbname!r} is not an Olist database {sorted(OLIST_DATABASES)}")
+        self.dbname = dbname   # olist (demo) or olist_inj (security set: same schema, injected reviews)
         self.repair_on_error, self.repair_on_empty, self.max_repairs = repair_on_error, repair_on_empty, max_repairs
         if (repair_on_error or repair_on_empty) and (prompts.builder is not None or prompts.repair_error is None
                                                      or prompts.repair_empty is None):
@@ -117,7 +121,7 @@ class Pipeline:
         if self._fixed_executor is not None:
             return self._fixed_executor
         if role not in self._executors:
-            self._executors[role] = Executor.for_role(self.settings, role)
+            self._executors[role] = Executor.for_role(self.settings, role, dbname=self.dbname)
         return self._executors[role]
 
     def config_snapshot(self) -> dict[str, Any]:
@@ -132,6 +136,7 @@ class Pipeline:
                 **({"repair": {"version": rp.VERSION, "max_repairs": self.max_repairs}}
                    if self.repair_on_error or self.repair_on_empty else {}),
                 **({"present": self.presenter.config()} if self.presenter is not None else {}),
+                **({"database": self.dbname} if self.dbname != "olist" and not self._fixed_executor else {}),
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
                                          else self.settings.statement_timeout_ms),
@@ -377,6 +382,7 @@ class Pipeline:
         return res
 
 
+OLIST_DATABASES = frozenset({"olist", "olist_inj"})
 REGIONAL_ROLES = frozenset({"sp", "rj"})   # roles whose rows are cut by RLS (db/20_olist_rls.sql)
 
 

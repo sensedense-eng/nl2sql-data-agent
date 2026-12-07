@@ -10,6 +10,9 @@ Security properties:
   .env, and sent to the server as SCRAM-SHA-256 verifiers (never plaintext). The session
   also sets log_statement = 'none' while doing so.
 - The Olist rebuild runs in one transaction: on any error the previous state is kept.
+- olist_inj (security set only, design section 3.6) is a copy of olist (CREATE DATABASE ... TEMPLATE olist)
+  plus eval/security/injection_seed.sql. It is rebuilt at the end of every run; --inj-only rebuilds just
+  olist_inj from the existing olist (no CSV load). The copy needs no other session connected to olist.
 """
 from __future__ import annotations
 
@@ -41,6 +44,8 @@ LOGIN_ROLES = {  # role -> .env key
     "agent_nopolicy": "AGENT_NOPOLICY_PASSWORD",  # test-only, never in the app role mapping
 }
 DATABASES = {"olist": "olist_owner", "agent_meta": "meta_rw"}
+INJ_DB = "olist_inj"   # copy of olist with injected reviews; same owner, same CONNECT grants as olist
+INJ_SEED = ROOT / "eval" / "security" / "injection_seed.sql"
 
 # table -> (csv file, columns in CSV order). Header is checked against this before COPY.
 def data_dir() -> Path:
@@ -167,7 +172,7 @@ def copy_csv(cur: psycopg.Cursor, table: str, path: Path, columns: list[str]) ->
 
 
 EXPECTED_CONNECT = {  # role -> databases it may connect to (everything else must be False)
-    "agent_hq": {"olist"}, "agent_sp": {"olist"}, "agent_rj": {"olist"},
+    "agent_hq": {"olist", INJ_DB}, "agent_sp": {"olist", INJ_DB}, "agent_rj": {"olist", INJ_DB},
     "meta_rw": {"agent_meta"}, "bird_ro": set(), "agent_nopolicy": {"olist"},
 }
 
@@ -176,17 +181,39 @@ def verify_database_grants(cur: psycopg.Cursor) -> None:
     """Fail the setup if CONNECT privileges differ from EXPECTED_CONNECT or PUBLIC can connect."""
     problems = []
     for role, allowed in EXPECTED_CONNECT.items():
-        for db in DATABASES:
+        for db in [*DATABASES, INJ_DB]:
+            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db,))
+            if cur.fetchone() is None:
+                continue   # olist_inj before its first build
             cur.execute("SELECT has_database_privilege(%s, %s, 'CONNECT')", (role, db))
             got = cur.fetchone()[0]
             if got != (db in allowed):
                 problems.append(f"{role} CONNECT {db} = {got}")
     cur.execute("""SELECT d.datname FROM pg_database d, aclexplode(d.datacl) a
-                    WHERE d.datname = ANY(%s) AND a.grantee = 0""", (list(DATABASES),))
+                    WHERE d.datname = ANY(%s) AND a.grantee = 0""", ([*DATABASES, INJ_DB],))
     problems += [f"PUBLIC has privileges on {r[0]}" for r in cur.fetchall()]
     if problems:
         raise SystemExit("database grant check FAILED: " + "; ".join(problems))
-    log("verified CONNECT grants: agents -> olist only, meta_rw -> agent_meta only, no PUBLIC")
+    log("verified CONNECT grants: agents -> olist and olist_inj only, meta_rw -> agent_meta only, no PUBLIC")
+
+
+def build_inj(conninfo: dict) -> None:
+    """Rebuild olist_inj as a copy of olist plus the injection seed (superuser connection)."""
+    with psycopg.connect(dbname="postgres", autocommit=True, **conninfo) as conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(INJ_DB)))
+        try:
+            cur.execute(sql.SQL("CREATE DATABASE {} OWNER olist_owner TEMPLATE olist").format(sql.Identifier(INJ_DB)))
+        except psycopg.errors.ObjectInUse as e:
+            raise SystemExit(f"cannot copy olist to {INJ_DB}: another session is connected to olist "
+                             f"(close psql / the app / running tests and retry): {e}") from None
+        cur.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(INJ_DB)))
+        cur.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO agent_hq, agent_sp, agent_rj").format(
+            sql.Identifier(INJ_DB)))
+        verify_database_grants(cur)
+    with psycopg.connect(dbname=INJ_DB, **conninfo) as conn, conn.cursor() as cur:
+        cur.execute(INJ_SEED.read_text(encoding="utf-8"))
+        conn.commit()
+    log(f"{INJ_DB}: copy of olist + {INJ_SEED.name} (12 injected reviews)")
 
 
 # ---------------------------------------------------------------- main
@@ -196,11 +223,20 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=int(os.environ.get("PGPORT", "5432")))
     ap.add_argument("--superuser", default=os.environ.get("PGUSER", "postgres"))
     ap.add_argument("--data-dir", default=str(data_dir()), help="default: $DATA_AGENT_DATA_DIR or data/raw")
+    ap.add_argument("--inj-only", action="store_true", help="only rebuild olist_inj from the existing olist")
     args = ap.parse_args()
 
     if not os.environ.get("PGPASSWORD"):
         log("PGPASSWORD is not set; run scripts/setup_db.ps1, which prompts for it.")
         return 2
+    if args.inj_only:
+        conninfo = dict(host=args.host, port=args.port, user=args.superuser)
+        with psycopg.connect(dbname="postgres", **conninfo) as conn:
+            if not conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()[0]:
+                log(f"{args.superuser} is not a superuser")
+                return 2
+        build_inj(conninfo)
+        return 0
 
     csv_dir = Path(args.data_dir)
     for table, (fname, cols) in OLIST_TABLES.items():
@@ -266,6 +302,9 @@ def main() -> int:
         cur.execute("RESET ROLE")
         conn.commit()
     log("agent_meta committed")
+
+    # 4. olist_inj: copy of olist + injected reviews (security set only)
+    build_inj(conninfo)
 
     log(f"done in {time.time() - t0:.1f}s")
     return 0

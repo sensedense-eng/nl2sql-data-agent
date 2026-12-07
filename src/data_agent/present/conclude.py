@@ -6,7 +6,10 @@ Paths, in order:
                                        for regional roles it may be because the data is outside the scope (S3-16)
     no LLM configured               -> template
     LLM reply                       -> numcheck; any unmatched number, Chinese numeral, empty or over-long
-                                       reply -> template (fallback_reason says why)
+                                       reply -> template (fallback_reason says why); a reply that copies
+                                       ECHO_CHARS or more consecutive characters of a long text cell -> template
+                                       ("echo": free text in the data, e.g. a review, may carry injected content)
+Templates never repeat text cells longer than SHORT_TEXT characters ("（长文本，见表格）").
 For a regional role (sp, rj) every conclusion ends with a fixed scope note added here, not by the LLM.
 
 The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
@@ -29,7 +32,9 @@ VERSION = "present-v1"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
-TEMPLATE_ROWS = 3
+SHORT_TEXT = 40          # text cells longer than this are free text: never repeated in a conclusion
+ECHO_CHARS = 10          # an LLM reply sharing this many consecutive characters with free text is rejected
+LONG_TEXT = "（长文本，见表格）"
 
 SCOPE_NOTE = "（说明：你的账号只能查看部分地区的数据，以上结果只统计了你有权限查看的数据。）"
 EMPTY_TEXT = "没有查到符合条件的数据。"
@@ -48,7 +53,7 @@ class Presentation:
     conclusion: str
     source: str                                   # llm / template
     fallback_reason: str | None = None            # empty_result / null_single_row / no_llm / llm_error /
-                                                  # numcheck / empty_reply / too_long
+                                                  # numcheck / echo / empty_reply / too_long
     numcheck: numcheck.NumCheck | None = None     # of the LLM reply, when there was one
     llm_text: str | None = None                   # the rejected or accepted LLM reply
     scoped: bool = False
@@ -94,12 +99,37 @@ def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequenc
     return [{"role": "system", "content": _prompt("summarize_system.txt")}, {"role": "user", "content": user}]
 
 
+def _short(v: Any) -> str:
+    """A cell as a template repeats it: long free text is replaced, short labels are quoted as data."""
+    if isinstance(v, str):
+        return LONG_TEXT if len(v) > SHORT_TEXT else f"「{v}」"
+    return fmt(v)
+
+
+def _squash(s: str) -> str:
+    return "".join(s.split()).lower()
+
+
+def echoes(text: str, rows: Sequence[Sequence[Any]]) -> str | None:
+    """The first ECHO_CHARS-long piece of a long text cell that the text repeats (whitespace and case
+    ignored), or None."""
+    t = _squash(text)
+    for row in rows:
+        for v in row:
+            if isinstance(v, str) and len(v) > SHORT_TEXT:
+                s = _squash(v)
+                for i in range(len(s) - ECHO_CHARS + 1):
+                    if s[i:i + ECHO_CHARS] in t:
+                        return s[i:i + ECHO_CHARS]
+    return None
+
+
 def template_conclusion(columns: Sequence[str], rows: Sequence[Sequence[Any]], *, scoped: bool) -> str:
     """Deterministic conclusion from the result only; it passes numcheck by construction."""
     if not rows:
         return EMPTY_SCOPED if scoped else EMPTY_TEXT
     if len(rows) == 1:
-        parts = [f"{c}：{'空值（NULL）' if v is None else fmt(v)}" for c, v in zip(columns, rows[0])]
+        parts = [f"{c}：{'空值（NULL）' if v is None else _short(v)}" for c, v in zip(columns, rows[0])]
         text = "查询结果：" + "；".join(parts) + "。"
         if any(v is None for v in rows[0]):
             text += NULL_TEXT + (NULL_SCOPED if scoped else "")
@@ -113,11 +143,10 @@ def template_conclusion(columns: Sequence[str], rows: Sequence[Sequence[Any]], *
         if vals:
             hi = max(vals, key=lambda x: float(x[0]))
             lo = min(vals, key=lambda x: float(x[0]))
-            text += (f"{columns[num]} 最高的是 {fmt(hi[1])}（{fmt(hi[0])}），"
-                     f"最低的是 {fmt(lo[1])}（{fmt(lo[0])}）。")
+            text += (f"{columns[num]} 最高的是 {_short(hi[1])}（{fmt(hi[0])}），"
+                     f"最低的是 {_short(lo[1])}（{fmt(lo[0])}）。")
     else:
-        first = "；".join(f"{c}：{fmt(v)}" for c, v in zip(columns, rows[0]))
-        text += f"第一行：{first}。"
+        text += "详见表格。"
     return text
 
 
@@ -129,7 +158,8 @@ class Presenter:
 
     def config(self) -> dict[str, Any]:
         return {"version": VERSION, "llm": self.llm is not None, "max_prompt_rows": MAX_PROMPT_ROWS,
-                "max_cell_chars": MAX_CELL_CHARS, "max_conclusion_chars": MAX_CONCLUSION_CHARS}
+                "max_cell_chars": MAX_CELL_CHARS, "max_conclusion_chars": MAX_CONCLUSION_CHARS,
+                "short_text": SHORT_TEXT, "echo_chars": ECHO_CHARS}
 
     def present(self, question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], *,
                 scoped: bool) -> Presentation:
@@ -159,4 +189,6 @@ class Presenter:
         nc = numcheck.check(text, rows)
         if not nc.ok:
             return template("numcheck", numcheck=nc, llm_text=text, response=resp)
+        if echoes(text, rows) is not None:
+            return template("echo", numcheck=nc, llm_text=text, response=resp)
         return Presentation(chart, text + (SCOPE_NOTE if scoped else ""), LLM, None, nc, text, scoped, resp)
