@@ -10,9 +10,11 @@ For each item of the A+V run, from the `value_hints` trace step and the stored S
 
 Groups reported:
 - hinted_not_used: the gold value was in the block, the A+V answer is wrong, and the pred does not use it
-- interference:    A right, A+V wrong, and a block was shown (with whether the pred used a hinted value
-                   that is not a gold literal)
-- helped:          A wrong, A+V right, and the block held a gold value
+- gold_hit_but_wrong: the gold value was in the block, yet the A+V answer is wrong (for whatever reason)
+- interference:    A right, A+V wrong, and a block was shown
+- helped:          A wrong, A+V right, and a block was shown
+For the last two, hint_uses_not_in_base lists hinted columns whose values the A+V pred uses and the A pred
+does not: a pointer to whether the hint changed the SQL. Whether it caused the flip needs reading the SQL.
 Only item ids, table.column names and counts are printed unless --show (values stay out of committed docs).
 """
 from __future__ import annotations
@@ -83,6 +85,10 @@ def analyse(base: dict[str, dict], new: dict[str, dict]) -> dict:  # type: ignor
         used_non_gold = [(col, v) for col, v in used
                          if not any(_within(gk, keys(v)) or gk == keys(v) for _, gk in golds)]
         missing_gold = [g for g, gk in gold_hits if not any(pk == gk or _within(gk, pk) for pk in plits)]
+        blits = pred_literals(b["pred_sql"]) if b else []
+        new_vs_base = [(col, v) for col, v, vk in shown_vals
+                       if any(pk == vk or _within(pk, vk) for pk in plits)
+                       and not any(pk == vk or _within(pk, vk) for pk in blits)]
         per_item.append({
             "item_id": iid, "db_id": n["db_id"], "base_correct": b["correct"] if b else None,
             "new_correct": n["correct"], "block": bool(shown), "chars": h.get("chars", 0),
@@ -90,12 +96,14 @@ def analyse(base: dict[str, dict], new: dict[str, dict]) -> dict:  # type: ignor
             "gold_literals": len(golds), "gold_hit": len(gold_hits),
             "pred_uses_hint": len(used), "pred_uses_non_gold_hint": sorted({col for col, _ in used_non_gold}),
             "hit_gold_not_in_pred": len(missing_gold),
-            "_show": {"used": used, "used_non_gold": used_non_gold, "missing_gold": missing_gold},
+            "hint_uses_not_in_base": sorted({col for col, _ in new_vs_base}),
+            "_show": {"used": used, "used_non_gold": used_non_gold, "missing_gold": missing_gold,
+                      "new_vs_base": new_vs_base},
         })
     blocks = [r for r in per_item if r["block"]]
     hinted_not_used = [r for r in per_item if r["gold_hit"] and not r["new_correct"] and r["hit_gold_not_in_pred"]]
     interference = [r for r in per_item if r["base_correct"] and not r["new_correct"] and r["block"]]
-    helped = [r for r in per_item if r["base_correct"] is False and r["new_correct"] and r["gold_hit"]]
+    helped = [r for r in per_item if r["base_correct"] is False and r["new_correct"] and r["block"]]
     return {
         "items": len(per_item),
         "items_with_block": len(blocks),
@@ -103,9 +111,11 @@ def analyse(base: dict[str, dict], new: dict[str, dict]) -> dict:  # type: ignor
         "items_pred_uses_hinted_value": sum(1 for r in blocks if r["pred_uses_hint"]),
         "items_with_gold_literal": sum(1 for r in per_item if r["gold_literals"]),
         "hinted_not_used": [r["item_id"] for r in hinted_not_used],
-        "interference": [{"item_id": r["item_id"], "pred_uses_non_gold_hint": r["pred_uses_non_gold_hint"],
-                          "gold_hit": r["gold_hit"]} for r in interference],
-        "helped": [r["item_id"] for r in helped],
+        "gold_hit_but_wrong": [r["item_id"] for r in per_item if r["gold_hit"] and not r["new_correct"]],
+        "interference": [{"item_id": r["item_id"], "gold_hit": r["gold_hit"],
+                          "hint_uses_not_in_base": r["hint_uses_not_in_base"]} for r in interference],
+        "helped": [{"item_id": r["item_id"], "gold_hit": r["gold_hit"],
+                    "hint_uses_not_in_base": r["hint_uses_not_in_base"]} for r in helped],
         "per_item": per_item,
     }
 
@@ -128,7 +138,7 @@ def main() -> int:
         args.json.write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in r.items() if k != "per_item"}, ensure_ascii=False, indent=1))
     if args.show:
-        for iid in r["hinted_not_used"] + [x["item_id"] for x in r["interference"]] + r["helped"]:
+        for iid in r["hinted_not_used"] + [x["item_id"] for x in r["interference"] + r["helped"]]:
             print(iid, json.dumps(show[iid], ensure_ascii=False))
     return 0
 

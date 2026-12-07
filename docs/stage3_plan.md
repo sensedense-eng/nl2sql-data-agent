@@ -18,10 +18,22 @@
 | 用途 | 模型 | 设置 | 费用来源 |
 |---|---|---|---|
 | 校准（F2-1） | deepseek-flash | 官方提示词，思考 high，全量 500，只在低谷时段 | DeepSeek 余额，上限 $1.55 |
-| 开发 smoke（每一项改进先在这里验证） | deepseek-flash | 我们的提示词，**思考 off** | DeepSeek 余额，每次约 $0.03 |
+| 开发 smoke（每一项改进先在这里验证） | deepseek-flash | 我们的提示词，**思考 off** | DeepSeek 余额，每次估算约 $0.03（实测 A $0.011、A+V $0.007） |
 | 正式 smoke 和 holdout | gemini-4-hydrogen | 思考 low（与配置 A 相同） | Gemini $16.16 方案 |
 
 Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-all、schema 检索各 1 次）+ holdout A $5.36 + holdout 最终配置 $6.70。5 美元备用不动；每次运行 `--budget-usd` 取估算的 1.5 倍；任何一项超过估算 1.5 倍就停下来问。
+
+### DeepSeek 台账（2026-12-07 起，以你报告的余额为准）
+
+| 日期 | 项 | 金额（美元） | 来源 |
+|---|---|---:|---|
+| 2026-12-07 | 单题费用测试 2 次（S2-21） | 0.0029 | `eval_run.usage`；已含在下面的余额中 |
+| 2026-12-06/07 | 校准 500 题（`f4405ee8`） | 1.169 | `eval_run.usage`；已含在下面的余额中 |
+| 2026-12-07 | **余额（你充值后报告，约 1.5，以此为准）** | **≈ 1.50** | 你提供；我没有调用余额查询接口。它取代 stage2_plan 中按"约 2 美元减估算"推出的剩余值 |
+| 2026-12-07 10:05–10:08 UTC | 开发 smoke：A（`0538db80`）、A+V（`5cdb91b3`），预算上限合计 0.15 | −0.0179 | `eval_run.usage`（0.0109 + 0.0069） |
+| | **估算剩余**（假定 1.5 是今晚 smoke 之前的余额） | **≈ 1.48** | |
+
+以后每次 DeepSeek 运行后在这里加一行；你再报告余额时，以你的数字为准重新起算。
 
 **开发顺序**：每一项先用 DeepSeek（思考 off）跑开发 smoke，与 DeepSeek 上的前一项配对比较；定稿后再用 hydrogen 跑一次正式 smoke。DeepSeek 上的 A 基线也要先跑一次（约 $0.03），否则 A+V 没有同模型的对照。
 
@@ -32,7 +44,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T1 | 校准（F2-1） | 官方提示词 + deepseek-flash 跑全量 500，与官方 62.20 对照；第 100 题设检查点 | — | 完成：有 guard 63.00%，无 guard 65.80%，费用 $1.169（`docs/calibration_deepseek.md`） |
 | T2 | A+V 实现 | 列值索引（BIRD 用 bird_ro；Olist 只索引未启用 RLS 的表）、匹配（精确、包含、模糊）、提示词块（约 400 token 上限）、trace 记录命中 | — | 进行中 |
 | T3 | A+V 测试 | 匹配单元测试；Olist 泄露测试（含阳性对照）；BIRD smoke 50 的离线召回率 | T2 | 进行中 |
-| T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较。**等你看完校准报告再跑** | T1、T3 | 等待 |
+| T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较 | T1、T3 | 完成：A 40.0%，A+V 44.0%，McNemar p = 0.69，$0.018（`docs/smoke_deepseek_A_vs_AV.md`） |
 | T5 | +F few-shot | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 未开始 |
 | T6 | +R 自修复 | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 未开始 |
 | T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 未开始 |
@@ -40,6 +52,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 未开始 |
 | T10 | hydrogen 正式 smoke | A+V、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | 未开始 |
 | T11 | holdout 全量 | 配置 A 450 题 1 次（$5.36）、最终配置 450 题 1 次（$6.70，以 smoke 实测替换估算后再请你确认） | T10 | 未开始 |
+| T13 | （待定）DeepSeek holdout 配对 | 最终配置确定后，考虑用 DeepSeek（思考 off、低谷时段）在 holdout 450 题上也跑"A 对最终配置"的配对比较，作为第二个模型的佐证。见 Q3-9。**届时由你确认** | T11 | 待定 |
 | T12 | 第 3 阶段小结 | 由脚本从 `meta.eval_run` 生成数字；头条是 holdout 上 A 与最终配置的配对比较 | T11 | 未开始 |
 
 ## 测试清单
@@ -84,6 +97,7 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-6 | ~~普通英文词的噪声~~ | 已决定：加区分度过滤（S3-6） |
 | Q3-7 | ~~`translate()` 名单上有、实际被拒~~ | 已决定：修正，并系统检查同类不一致（S3-9） |
 | Q3-8 | ~~`regexp_split_to_table` 在 FROM 中被拒~~ | 已决定：只放行这个函数作为 FROM 项，参数照常检查；`regexp_match`、`regexp_split_to_array` 保持拒绝（S3-9） |
+| Q3-9 | （待定，届时确认）最终配置确定后，用 DeepSeek（思考 off、低谷时段）在 holdout 450 题上跑 A 和最终配置各 1 次并配对比较，作为 hydrogen 结果之外的第二个模型佐证。你的估计约 $0.6；按今晚 smoke 的实测（A 每 50 题 $0.011），A 一次约 $0.10，最终配置视其输入长度而定。届时按实测重新估算，`--budget-usd` 取估算的 1.5 倍 | 届时决定；注意它和 hydrogen holdout 一样只跑一次、不能用于调参（S3-10） |
 
 ## A+V 实现说明（2026-12-07）
 

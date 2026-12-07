@@ -1,0 +1,67 @@
+{
+ "n_common": 50,
+ "new_right_base_wrong": [
+  "50",
+  "98",
+  "251",
+  "295"
+ ],
+ "new_wrong_base_right": [
+  "21",
+  "77"
+ ],
+ "both_right": 18,
+ "both_wrong": [
+  "3",
+  "28",
+  "30",
+  "40",
+  "87",
+  "110",
+  "123",
+  "139",
+  "144",
+  "168",
+  "209",
+  "215",
+  "221",
+  "228",
+  "239",
+  "258",
+  "307",
+  "321",
+  "323",
+  "349",
+  "365",
+  "419",
+  "450",
+  "460",
+  "480",
+  "498"
+ ],
+ "mcnemar_exact_p": 0.6875,
+ "base": {
+  "correct": 20,
+  "rate": 0.4,
+  "wilson95": [
+   0.2761,
+   0.5382
+  ]
+ },
+ "new": {
+  "correct": 22,
+  "rate": 0.44,
+  "wilson95": [
+   0.3116,
+   0.5769
+  ]
+ },
+ "only_in_base": [],
+ "only_in_new": [],
+ "base_eval_run_id": "0538db80-1300-4fe1-ad20-5c7812aa128c",
+ "new_eval_run_id": "5cdb91b3-d5b0-47c8-9e74-c3ff1e2d941b",
+ "guard_files": {
+  "src/data_agent/sql/guard.py": "adeb7a61beb6a1ffdcd9aa556a7a3439e6f74eaf",
+  "src/data_agent/bird/policy.py": "a0ac979e186ac17eead729c9733301758281bfe2"
+ }
+}
