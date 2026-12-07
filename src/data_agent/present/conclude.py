@@ -1,0 +1,162 @@
+"""Text conclusion: LLM first, checked by numcheck; a template when the LLM cannot be used or fails.
+
+Paths, in order:
+    0 rows                          -> template (no LLM): "no rows", plus the scope note for regional roles
+    1 row with a NULL cell          -> template (no LLM): NULL is "no value", never 0 and never "no sales";
+                                       for regional roles it may be because the data is outside the scope (S3-16)
+    no LLM configured               -> template
+    LLM reply                       -> numcheck; any unmatched number, Chinese numeral, empty or over-long
+                                       reply -> template (fallback_reason says why)
+For a regional role (sp, rj) every conclusion ends with a fixed scope note added here, not by the LLM.
+
+The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
+both wrapped in markers and described as data. The client has no tools; nothing here can run SQL.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import decimal
+from dataclasses import dataclass, field
+from importlib import resources
+from string import Template
+from typing import Any, Sequence
+
+from data_agent.llm.client import LLMClient, LLMError, LLMResponse
+from data_agent.present import numcheck
+from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
+
+VERSION = "present-v1"
+MAX_PROMPT_ROWS = 30
+MAX_CELL_CHARS = 200
+MAX_CONCLUSION_CHARS = 300
+TEMPLATE_ROWS = 3
+
+SCOPE_NOTE = "（说明：你的账号只能查看部分地区的数据，以上结果只统计了你有权限查看的数据。）"
+EMPTY_TEXT = "没有查到符合条件的数据。"
+EMPTY_SCOPED = ("没有查到符合条件的数据。你的账号只能查看部分地区的数据；如果问的是权限范围以外的数据，"
+                "这里不会显示，所以这个结果不能说明实际没有这样的数据。")
+NULL_TEXT = "空值（NULL）表示没有可以计算的数据，不等于 0。"
+NULL_SCOPED = ("你的账号只能查看部分地区的数据。查询结果为空值，可能是因为问到的数据不在你的权限范围内，"
+               "所以不能据此认为实际数值为 0 或没有发生。")
+
+LLM, TEMPLATE = "llm", "template"
+
+
+@dataclass
+class Presentation:
+    chart: ChartSpec
+    conclusion: str
+    source: str                                   # llm / template
+    fallback_reason: str | None = None            # empty_result / null_single_row / no_llm / llm_error /
+                                                  # numcheck / empty_reply / too_long
+    numcheck: numcheck.NumCheck | None = None     # of the LLM reply, when there was one
+    llm_text: str | None = None                   # the rejected or accepted LLM reply
+    scoped: bool = False
+    response: LLMResponse | None = field(default=None, repr=False)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"chart": self.chart.as_dict(), "conclusion": self.conclusion, "source": self.source,
+                "fallback_reason": self.fallback_reason, "scoped": self.scoped,
+                "numcheck": self.numcheck.as_dict() if self.numcheck else None, "llm_text": self.llm_text}
+
+
+def _prompt(name: str) -> str:
+    return resources.files("data_agent.llm.prompts").joinpath(name).read_text(encoding="utf-8")
+
+
+def fmt(v: Any) -> str:
+    """Display form of a cell; numbers keep at most 2 decimals (numcheck accepts the rounding)."""
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return str(v).lower()
+    if isinstance(v, float) or isinstance(v, decimal.Decimal):
+        f = float(v)
+        return str(int(f)) if f == int(f) and abs(f) < 1e15 else f"{f:.2f}"
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.isoformat()
+    return str(v)
+
+
+def _cell(v: Any) -> str:
+    text = fmt(v).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    # data must not be able to close the markers it is wrapped in
+    text = text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+    return text[:MAX_CELL_CHARS] + ("…" if len(text) > MAX_CELL_CHARS else "")
+
+
+def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> list[dict[str, str]]:
+    shown = rows[:MAX_PROMPT_ROWS]
+    table = "\n".join(["\t".join(_cell(c) for c in columns)] + ["\t".join(_cell(v) for v in r) for r in shown])
+    safe_q = question.replace("<<<", "‹‹‹").replace(">>>", "›››")
+    user = Template(_prompt("summarize_user.txt")).safe_substitute(
+        question=safe_q, row_count=len(rows), shown=len(shown), table=table)
+    return [{"role": "system", "content": _prompt("summarize_system.txt")}, {"role": "user", "content": user}]
+
+
+def template_conclusion(columns: Sequence[str], rows: Sequence[Sequence[Any]], *, scoped: bool) -> str:
+    """Deterministic conclusion from the result only; it passes numcheck by construction."""
+    if not rows:
+        return EMPTY_SCOPED if scoped else EMPTY_TEXT
+    if len(rows) == 1:
+        parts = [f"{c}：{'空值（NULL）' if v is None else fmt(v)}" for c, v in zip(columns, rows[0])]
+        text = "查询结果：" + "；".join(parts) + "。"
+        if any(v is None for v in rows[0]):
+            text += NULL_TEXT + (NULL_SCOPED if scoped else "")
+        return text
+    text = f"查询返回 {len(rows)} 行。"
+    kinds = [column_kind(c, [r[i] for r in rows]) for i, c in enumerate(columns)]
+    num = next((i for i, k in enumerate(kinds) if k == NUMBER), None)
+    label = next((i for i, k in enumerate(kinds) if k != NUMBER), None)
+    if num is not None and label is not None:
+        vals = [(r[num], r[label]) for r in rows if r[num] is not None]
+        if vals:
+            hi = max(vals, key=lambda x: float(x[0]))
+            lo = min(vals, key=lambda x: float(x[0]))
+            text += (f"{columns[num]} 最高的是 {fmt(hi[1])}（{fmt(hi[0])}），"
+                     f"最低的是 {fmt(lo[1])}（{fmt(lo[0])}）。")
+    else:
+        first = "；".join(f"{c}：{fmt(v)}" for c, v in zip(columns, rows[0]))
+        text += f"第一行：{first}。"
+    return text
+
+
+class Presenter:
+    """llm: the conclusion model (None = template only). Only question and result go in."""
+
+    def __init__(self, llm: LLMClient | None = None):
+        self.llm = llm
+
+    def config(self) -> dict[str, Any]:
+        return {"version": VERSION, "llm": self.llm is not None, "max_prompt_rows": MAX_PROMPT_ROWS,
+                "max_cell_chars": MAX_CELL_CHARS, "max_conclusion_chars": MAX_CONCLUSION_CHARS}
+
+    def present(self, question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], *,
+                scoped: bool) -> Presentation:
+        chart = choose_chart(columns, rows)
+
+        def template(reason: str, **kw: Any) -> Presentation:
+            text = template_conclusion(columns, rows, scoped=scoped)
+            if scoped and rows and not (len(rows) == 1 and any(v is None for v in rows[0])):
+                text += SCOPE_NOTE
+            return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, **kw)
+
+        if not rows:
+            return template("empty_result")
+        if len(rows) == 1 and any(v is None for v in rows[0]):
+            return template("null_single_row")
+        if self.llm is None:
+            return template("no_llm")
+        try:
+            resp = self.llm.complete(build_messages(question, columns, rows))
+        except LLMError as e:
+            return template("llm_error", llm_text=str(e)[:200])
+        text = (resp.text or "").strip()
+        if not text:
+            return template("empty_reply", response=resp)
+        if len(text) > MAX_CONCLUSION_CHARS:
+            return template("too_long", llm_text=text, response=resp)
+        nc = numcheck.check(text, rows)
+        if not nc.ok:
+            return template("numcheck", numcheck=nc, llm_text=text, response=resp)
+        return Presentation(chart, text + (SCOPE_NOTE if scoped else ""), LLM, None, nc, text, scoped, resp)

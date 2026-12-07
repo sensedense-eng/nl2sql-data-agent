@@ -6,6 +6,8 @@ BIRD evaluation (stage 2, T7) runs the same code with three injections: an Engli
 
 Stage 3 adds, each off by default so configuration A is unchanged: column value hints (A+V), few-shot
 examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair).
+Presentation (T8, present.*): with a Presenter, an ok or empty result gets a chart choice and a checked
+text conclusion (trace steps chart / summarize / numcheck); the presenter sees only question and rows.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from data_agent.agent import repair as rp
 from data_agent.config import Settings, resolve_role
 from data_agent.db.executor import ExecResult, Executor
 from data_agent.llm.client import LLMClient, LLMError
+from data_agent.present.conclude import Presentation, Presenter
 from data_agent.schema.catalog import Catalog, build_catalog
 from data_agent.sql import generator
 from data_agent.sql.guard import SECURITY, GuardPolicy, GuardResult, check
@@ -57,6 +60,7 @@ class RunResult:
     attempts: int = 1                        # LLM generation + repair calls that returned a reply
     repairs: list[dict[str, Any]] = field(default_factory=list)   # one record per repair call (agent.repair)
     repairs_invalidated: int = 0
+    presentation: Presentation | None = None   # T8; None when no presenter or no result
 
 
 def load_catalog(settings: Settings, role: str) -> Catalog:
@@ -73,7 +77,7 @@ class Pipeline:
                  policy: GuardPolicy | None = None, executor: Executor | None = None,
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
-                 max_repairs: int = rp.MAX_REPAIRS):
+                 max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -88,6 +92,7 @@ class Pipeline:
         self.value_hints = value_hints   # configuration A+V; None = configuration A
         self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
         self._schema_text = catalog.render()
+        self.presenter = presenter
         self.repair_on_error, self.repair_on_empty, self.max_repairs = repair_on_error, repair_on_empty, max_repairs
         if (repair_on_error or repair_on_empty) and (prompts.builder is not None or prompts.repair_error is None
                                                      or prompts.repair_empty is None):
@@ -126,6 +131,7 @@ class Pipeline:
                 "repair_on_error": self.repair_on_error, "repair_on_empty": self.repair_on_empty,
                 **({"repair": {"version": rp.VERSION, "max_repairs": self.max_repairs}}
                    if self.repair_on_error or self.repair_on_empty else {}),
+                **({"present": self.presenter.config()} if self.presenter is not None else {}),
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
                                          else self.settings.statement_timeout_ms),
@@ -187,6 +193,8 @@ class Pipeline:
         outcome = self._attempt(run, res, ext.sql, use_guard=True)
         if self.repair_on_error or self.repair_on_empty:
             outcome = self._repair(run, res, gen.messages, ext.sql, outcome)
+        if self.presenter is not None and outcome[0] in (OK, EMPTY):
+            self._present(run, res, question)
         return self._finish(run, res, *outcome)
 
     def run_sql(self, sql: str, role: str, *, use_guard: bool = True, eval_run_id: uuid.UUID | None = None) -> RunResult:
@@ -289,6 +297,29 @@ class Pipeline:
             messages, prev_sql = msgs, ext.sql
         return outcome
 
+    def _present(self, run: RunTrace, res: RunResult, question: str) -> None:
+        """Chart + conclusion from the question and the result rows only (present.conclude)."""
+        ex = res.execution
+        assert ex is not None and self.presenter is not None
+        t = time.perf_counter()
+        p = self.presenter.present(question, ex.columns, ex.rows, scoped=scoped_role(res.role))
+        res.presentation = p
+        tokens = None
+        if p.response is not None:
+            visible = self._account(run, res, p.response)
+            tokens = (p.response.prompt_tokens or 0) + (visible or 0) + (p.response.reasoning_tokens or 0)
+        run.step("chart", output=p.chart.as_dict())
+        run.step("summarize", input={"row_count": ex.row_count, "scoped": p.scoped},
+                 output={"source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
+                         "conclusion": p.conclusion,
+                         "cost_usd": p.response.cost_usd if p.response is not None else None},
+                 duration_ms=_ms(t), tokens=tokens)
+        if p.numcheck is not None:
+            run.step("numcheck", output=p.numcheck.as_dict())
+        if p.fallback_reason == "numcheck" and p.numcheck is not None:
+            run.security("numcheck", None, res.executed_sql,
+                         f"unmatched {p.numcheck.unmatched} chinese_numerals {p.numcheck.chinese_numerals}")
+
     def _guard_and_execute(self, run: RunTrace, res: RunResult, sql: str, *, use_guard: bool) -> RunResult:
         return self._finish(run, res, *self._attempt(run, res, sql, use_guard=use_guard))
 
@@ -344,6 +375,13 @@ class Pipeline:
         if self.recorder is not None:
             res.trace_error = self.recorder.flush(run)
         return res
+
+
+REGIONAL_ROLES = frozenset({"sp", "rj"})   # roles whose rows are cut by RLS (db/20_olist_rls.sql)
+
+
+def scoped_role(role: str) -> bool:
+    return role in REGIONAL_ROLES
 
 
 def _add(a: Any, b: Any) -> Any:
