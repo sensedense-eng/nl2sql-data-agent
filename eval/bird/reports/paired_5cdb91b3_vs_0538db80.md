@@ -12,3 +12,5 @@ Secondary (each run alone, Wilson 95% interval):
 |---|---:|---:|---|
 | A-ds deepseek-flash off [0538db80] | 20/50 | 40.0% | 27.6% – 53.8% |
 | AV-ds deepseek-flash off [5cdb91b3] | 22/50 | 44.0% | 31.2% – 57.7% |
+
+Noise baseline (deepseek-flash, thinking off; the same configuration run repeatedly on the same items, 6 run pairs): items flipping between two runs of one configuration: 4, 4, 2, 2, 3, 1 (min 1, max 4, mean 2.67). This comparison's 6 discordant items are above that range.

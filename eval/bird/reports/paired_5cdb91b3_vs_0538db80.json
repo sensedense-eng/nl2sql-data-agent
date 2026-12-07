@@ -63,5 +63,24 @@
  "guard_files": {
   "src/data_agent/sql/guard.py": "adeb7a61beb6a1ffdcd9aa556a7a3439e6f74eaf",
   "src/data_agent/bird/policy.py": "a0ac979e186ac17eead729c9733301758281bfe2"
+ },
+ "noise_baseline": {
+  "model": "deepseek-flash",
+  "thinking": "off",
+  "flips_per_pair": [
+   4,
+   4,
+   2,
+   2,
+   3,
+   1
+  ],
+  "summary": {
+   "pairs": 6,
+   "min": 1,
+   "max": 4,
+   "mean": 2.67
+  },
+  "file": "deepseek-flash__off.json"
  }
 }
