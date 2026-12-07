@@ -1,0 +1,1030 @@
+{
+ "params": {
+  "k": 4,
+  "min_ratio": 0.2,
+  "bridge": true,
+  "parents": true,
+  "name_weight": 2,
+  "min_tables": 3,
+  "bm25_k1": 1.5,
+  "bm25_b": 0.75
+ },
+ "n": 50,
+ "covered": 49,
+ "not_covered": [
+  349
+ ],
+ "retrieved_items": 33,
+ "chars_full": 544872,
+ "chars_retrieved": 470161,
+ "saving": 0.1371,
+ "mean_tables_kept": 4.78,
+ "items": [
+  {
+   "id": 3,
+   "db": "california_schools",
+   "gold": [
+    "schools"
+   ],
+   "kept": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 18620,
+   "full_chars": 18620
+  },
+  {
+   "id": 21,
+   "db": "california_schools",
+   "gold": [
+    "frpm",
+    "schools"
+   ],
+   "kept": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 18620,
+   "full_chars": 18620
+  },
+  {
+   "id": 28,
+   "db": "california_schools",
+   "gold": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "kept": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 18620,
+   "full_chars": 18620
+  },
+  {
+   "id": 30,
+   "db": "california_schools",
+   "gold": [
+    "satscores",
+    "schools"
+   ],
+   "kept": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 18620,
+   "full_chars": 18620
+  },
+  {
+   "id": 40,
+   "db": "california_schools",
+   "gold": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "kept": [
+    "frpm",
+    "satscores",
+    "schools"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 18620,
+   "full_chars": 18620
+  },
+  {
+   "id": 49,
+   "db": "card_games",
+   "gold": [
+    "cards"
+   ],
+   "kept": [
+    "cards",
+    "sets"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 16359,
+   "full_chars": 18926
+  },
+  {
+   "id": 50,
+   "db": "card_games",
+   "gold": [
+    "cards",
+    "rulings"
+   ],
+   "kept": [
+    "cards",
+    "sets",
+    "rulings"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 17004,
+   "full_chars": 18926
+  },
+  {
+   "id": 60,
+   "db": "card_games",
+   "gold": [
+    "cards",
+    "sets"
+   ],
+   "kept": [
+    "cards",
+    "foreign_data",
+    "sets",
+    "set_translations"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 17800,
+   "full_chars": 18926
+  },
+  {
+   "id": 77,
+   "db": "card_games",
+   "gold": [
+    "cards",
+    "sets"
+   ],
+   "kept": [
+    "cards",
+    "foreign_data",
+    "sets"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 17328,
+   "full_chars": 18926
+  },
+  {
+   "id": 87,
+   "db": "card_games",
+   "gold": [
+    "cards",
+    "rulings"
+   ],
+   "kept": [
+    "cards",
+    "foreign_data",
+    "sets",
+    "rulings"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 17973,
+   "full_chars": 18926
+  },
+  {
+   "id": 98,
+   "db": "card_games",
+   "gold": [
+    "cards"
+   ],
+   "kept": [
+    "cards",
+    "sets"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 16359,
+   "full_chars": 18926
+  },
+  {
+   "id": 110,
+   "db": "card_games",
+   "gold": [
+    "cards",
+    "legalities"
+   ],
+   "kept": [
+    "cards",
+    "legalities",
+    "sets"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 16840,
+   "full_chars": 18926
+  },
+  {
+   "id": 123,
+   "db": "codebase_community",
+   "gold": [
+    "posts",
+    "users"
+   ],
+   "kept": [
+    "posts",
+    "tags",
+    "users",
+    "votes"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 6134,
+   "full_chars": 9394
+  },
+  {
+   "id": 139,
+   "db": "codebase_community",
+   "gold": [
+    "badges",
+    "users"
+   ],
+   "kept": [
+    "badges",
+    "posts",
+    "tags",
+    "users",
+    "votes"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 6636,
+   "full_chars": 9394
+  },
+  {
+   "id": 144,
+   "db": "codebase_community",
+   "gold": [
+    "posts",
+    "users"
+   ],
+   "kept": [
+    "posthistory",
+    "posts",
+    "tags",
+    "users",
+    "votes"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7295,
+   "full_chars": 9394
+  },
+  {
+   "id": 154,
+   "db": "debit_card_specializing",
+   "gold": [
+    "customers",
+    "yearmonth"
+   ],
+   "kept": [
+    "customers",
+    "gasstations",
+    "transactions_1k",
+    "yearmonth"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 1526,
+   "full_chars": 1773
+  },
+  {
+   "id": 159,
+   "db": "debit_card_specializing",
+   "gold": [
+    "yearmonth"
+   ],
+   "kept": [
+    "customers",
+    "transactions_1k",
+    "yearmonth"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 1222,
+   "full_chars": 1773
+  },
+  {
+   "id": 161,
+   "db": "debit_card_specializing",
+   "gold": [
+    "customers",
+    "yearmonth"
+   ],
+   "kept": [
+    "customers",
+    "gasstations",
+    "yearmonth"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 796,
+   "full_chars": 1773
+  },
+  {
+   "id": 168,
+   "db": "european_football_2",
+   "gold": [
+    "player",
+    "player_attributes"
+   ],
+   "kept": [
+    "player_attributes",
+    "player",
+    "team",
+    "team_attributes",
+    "match"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 21291,
+   "full_chars": 21806
+  },
+  {
+   "id": 171,
+   "db": "european_football_2",
+   "gold": [
+    "player",
+    "player_attributes"
+   ],
+   "kept": [
+    "player_attributes",
+    "player",
+    "team",
+    "team_attributes"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 11509,
+   "full_chars": 21806
+  },
+  {
+   "id": 189,
+   "db": "european_football_2",
+   "gold": [
+    "player_attributes"
+   ],
+   "kept": [
+    "player_attributes",
+    "player",
+    "team",
+    "team_attributes",
+    "match"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 21291,
+   "full_chars": 21806
+  },
+  {
+   "id": 209,
+   "db": "financial",
+   "gold": [
+    "card",
+    "client",
+    "disp",
+    "district"
+   ],
+   "kept": [
+    "account",
+    "card",
+    "client",
+    "disp",
+    "district"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 3614,
+   "full_chars": 6875
+  },
+  {
+   "id": 215,
+   "db": "financial",
+   "gold": [
+    "account",
+    "district",
+    "trans"
+   ],
+   "kept": [
+    "account",
+    "client",
+    "district",
+    "loan",
+    "order",
+    "trans"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 5628,
+   "full_chars": 6875
+  },
+  {
+   "id": 221,
+   "db": "financial",
+   "gold": [
+    "account",
+    "district",
+    "order",
+    "trans"
+   ],
+   "kept": [
+    "account",
+    "client",
+    "disp",
+    "district",
+    "order",
+    "trans"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 5329,
+   "full_chars": 6875
+  },
+  {
+   "id": 228,
+   "db": "financial",
+   "gold": [
+    "account",
+    "loan"
+   ],
+   "kept": [
+    "account",
+    "client",
+    "disp",
+    "district",
+    "loan"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 3960,
+   "full_chars": 6875
+  },
+  {
+   "id": 239,
+   "db": "financial",
+   "gold": [
+    "account",
+    "client",
+    "disp",
+    "district"
+   ],
+   "kept": [
+    "account",
+    "client",
+    "disp",
+    "district",
+    "trans"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 4515,
+   "full_chars": 6875
+  },
+  {
+   "id": 245,
+   "db": "formula_1",
+   "gold": [
+    "races",
+    "results"
+   ],
+   "kept": [
+    "circuits",
+    "constructors",
+    "drivers",
+    "seasons",
+    "races",
+    "pitstops",
+    "qualifying",
+    "status",
+    "results"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 9708,
+   "full_chars": 12387
+  },
+  {
+   "id": 251,
+   "db": "formula_1",
+   "gold": [
+    "pitstops",
+    "races"
+   ],
+   "kept": [
+    "circuits",
+    "constructors",
+    "drivers",
+    "seasons",
+    "races",
+    "constructorstandings",
+    "pitstops",
+    "qualifying"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7786,
+   "full_chars": 12387
+  },
+  {
+   "id": 254,
+   "db": "formula_1",
+   "gold": [
+    "drivers",
+    "qualifying",
+    "races"
+   ],
+   "kept": [
+    "constructors",
+    "drivers",
+    "races",
+    "pitstops",
+    "qualifying",
+    "status",
+    "results"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 8211,
+   "full_chars": 12387
+  },
+  {
+   "id": 258,
+   "db": "formula_1",
+   "gold": [
+    "drivers",
+    "races",
+    "results"
+   ],
+   "kept": [
+    "constructors",
+    "drivers",
+    "races",
+    "qualifying",
+    "status",
+    "results"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7462,
+   "full_chars": 12387
+  },
+  {
+   "id": 285,
+   "db": "formula_1",
+   "gold": [
+    "drivers",
+    "qualifying",
+    "races"
+   ],
+   "kept": [
+    "constructors",
+    "drivers",
+    "races",
+    "driverstandings",
+    "qualifying",
+    "status",
+    "results"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 8230,
+   "full_chars": 12387
+  },
+  {
+   "id": 295,
+   "db": "student_club",
+   "gold": [
+    "budget",
+    "expense",
+    "member"
+   ],
+   "kept": [
+    "event",
+    "major",
+    "zip_code",
+    "attendance",
+    "budget",
+    "expense",
+    "member"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7780,
+   "full_chars": 8789
+  },
+  {
+   "id": 307,
+   "db": "student_club",
+   "gold": [
+    "attendance",
+    "event",
+    "income"
+   ],
+   "kept": [
+    "event",
+    "attendance",
+    "budget",
+    "expense",
+    "income",
+    "member"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7070,
+   "full_chars": 8789
+  },
+  {
+   "id": 321,
+   "db": "student_club",
+   "gold": [
+    "budget",
+    "event",
+    "expense"
+   ],
+   "kept": [
+    "event",
+    "budget",
+    "expense",
+    "income",
+    "member"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 6476,
+   "full_chars": 8789
+  },
+  {
+   "id": 323,
+   "db": "student_club",
+   "gold": [
+    "budget",
+    "event"
+   ],
+   "kept": [
+    "event",
+    "major",
+    "zip_code",
+    "attendance",
+    "budget",
+    "expense",
+    "member"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 7780,
+   "full_chars": 8789
+  },
+  {
+   "id": 334,
+   "db": "superhero",
+   "gold": [
+    "alignment",
+    "publisher",
+    "superhero"
+   ],
+   "kept": [
+    "alignment",
+    "attribute",
+    "colour",
+    "gender",
+    "publisher",
+    "race",
+    "superhero",
+    "hero_attribute"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 5542,
+   "full_chars": 6348
+  },
+  {
+   "id": 349,
+   "db": "superhero",
+   "gold": [
+    "colour",
+    "gender",
+    "hero_power",
+    "superhero"
+   ],
+   "kept": [
+    "alignment",
+    "attribute",
+    "gender",
+    "superhero",
+    "hero_attribute",
+    "superpower",
+    "hero_power"
+   ],
+   "covered": false,
+   "missing": [
+    "colour"
+   ],
+   "full": false,
+   "chars": 5204,
+   "full_chars": 6348
+  },
+  {
+   "id": 365,
+   "db": "superhero",
+   "gold": [
+    "gender",
+    "hero_power",
+    "superhero"
+   ],
+   "kept": [
+    "alignment",
+    "attribute",
+    "colour",
+    "gender",
+    "publisher",
+    "race",
+    "superhero",
+    "hero_attribute",
+    "superpower",
+    "hero_power"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 6348,
+   "full_chars": 6348
+  },
+  {
+   "id": 375,
+   "db": "superhero",
+   "gold": [
+    "alignment",
+    "superhero"
+   ],
+   "kept": [
+    "alignment",
+    "attribute",
+    "colour",
+    "gender",
+    "publisher",
+    "race",
+    "superhero",
+    "hero_attribute",
+    "superpower",
+    "hero_power"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 6348,
+   "full_chars": 6348
+  },
+  {
+   "id": 381,
+   "db": "superhero",
+   "gold": [
+    "colour",
+    "superhero"
+   ],
+   "kept": [
+    "alignment",
+    "attribute",
+    "colour",
+    "gender",
+    "publisher",
+    "race",
+    "superhero",
+    "hero_attribute"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": false,
+   "chars": 5542,
+   "full_chars": 6348
+  },
+  {
+   "id": 408,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "laboratory",
+    "patient"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 419,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "laboratory"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 450,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "examination",
+    "patient"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 454,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "examination"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 460,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "examination",
+    "patient"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 463,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "laboratory",
+    "patient"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 464,
+   "db": "thrombosis_prediction",
+   "gold": [
+    "laboratory",
+    "patient"
+   ],
+   "kept": [
+    "examination",
+    "patient",
+    "laboratory"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 7275,
+   "full_chars": 7275
+  },
+  {
+   "id": 477,
+   "db": "toxicology",
+   "gold": [
+    "atom",
+    "bond"
+   ],
+   "kept": [
+    "atom",
+    "bond",
+    "connected",
+    "molecule"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 2080,
+   "full_chars": 2080
+  },
+  {
+   "id": 480,
+   "db": "toxicology",
+   "gold": [
+    "atom",
+    "bond",
+    "connected",
+    "molecule"
+   ],
+   "kept": [
+    "atom",
+    "bond",
+    "connected",
+    "molecule"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 2080,
+   "full_chars": 2080
+  },
+  {
+   "id": 498,
+   "db": "toxicology",
+   "gold": [
+    "atom",
+    "bond",
+    "connected"
+   ],
+   "kept": [
+    "atom",
+    "bond",
+    "connected",
+    "molecule"
+   ],
+   "covered": true,
+   "missing": [],
+   "full": true,
+   "chars": 2080,
+   "full_chars": 2080
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-"""Pipeline: generate -> guard -> execute -> (self-repair) -> trace. No retrieval.
+"""Pipeline: (schema retrieval) -> generate -> guard -> execute -> (self-repair) -> (presentation) -> trace.
 
 BIRD evaluation (stage 2, T7) runs the same code with three injections: an English prompt set
 (generator.BIRD) plus the item's evidence, the item's guard policy (bird.policy), and a fixed executor
@@ -78,7 +78,7 @@ class Pipeline:
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
                  max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
-                 dbname: str = "olist"):
+                 dbname: str = "olist", schema_retriever: Any | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -97,6 +97,7 @@ class Pipeline:
         if dbname not in OLIST_DATABASES:
             raise ValueError(f"dbname {dbname!r} is not an Olist database {sorted(OLIST_DATABASES)}")
         self.dbname = dbname   # olist (demo) or olist_inj (security set: same schema, injected reviews)
+        self.schema_retriever = schema_retriever   # T7 (schema.retriever); None = full schema
         self.repair_on_error, self.repair_on_empty, self.max_repairs = repair_on_error, repair_on_empty, max_repairs
         if (repair_on_error or repair_on_empty) and (prompts.builder is not None or prompts.repair_error is None
                                                      or prompts.repair_empty is None):
@@ -129,7 +130,8 @@ class Pipeline:
         return {"stage": 1, "prompt_version": self.prompts.version,
                 "llm_provider": getattr(self.llm, "provider", None), "llm_model": llm_model,
                 "thinking": getattr(self.llm, "thinking", None),
-                "temperature": getattr(self.llm, "temperature", None), "retrieval": False,
+                "temperature": getattr(self.llm, "temperature", None),
+                "retrieval": self.schema_retriever.config() if self.schema_retriever is not None else False,
                 "fewshot": self.fewshot.config() if self.fewshot else False,
                 "value_hints": self.value_hints.config() if self.value_hints else False,
                 "repair_on_error": self.repair_on_error, "repair_on_empty": self.repair_on_empty,
@@ -171,9 +173,16 @@ class Pipeline:
         if hints:
             blocks.append(hints)
         hints = "\n\n".join(blocks)
+        schema_text = self._schema_text
+        if self.schema_retriever is not None:
+            t = time.perf_counter()
+            schema_text, sel = self.schema_retriever.schema_text(question, evidence)
+            run.step("retrieve", input={"question": question, "evidence": evidence or None},
+                     output={**sel.trace(), "schema_chars": len(schema_text),
+                             "full_schema_chars": len(self._schema_text)}, duration_ms=_ms(t))
         t0 = time.perf_counter()
         try:
-            gen = generator.generate(self.llm, question, self._schema_text, evidence=evidence, hints=hints,
+            gen = generator.generate(self.llm, question, schema_text, evidence=evidence, hints=hints,
                                      prompts=self.prompts)
         except LLMError as e:
             run.step("generate", input={"question": question, "evidence": evidence or None}, error=str(e),

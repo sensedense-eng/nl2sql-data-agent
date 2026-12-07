@@ -112,17 +112,20 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
 def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables_by_db: dict[str, tuple[str, ...]],
                    catalogs: dict[str, Any], prompts_for: Callable[[str], Any] | None = None,
                    hints_for: Callable[[str], Any] | None = None, fewshot: Any | None = None,
-                   repair_on_error: bool = False, repair_on_empty: bool = False) -> dict[str, "Pipeline"]:
+                   repair_on_error: bool = False, repair_on_empty: bool = False,
+                   retrieval: bool = False) -> dict[str, "Pipeline"]:
     """One Pipeline per database: its catalog (English CREATE TABLE text), its guard policy, the shared
     bird_ro executor, the English prompt set and, for configuration A+V, its column value hints."""
     from data_agent.agent.pipeline import Pipeline
+    from data_agent.schema.retriever import SchemaRetriever
     from data_agent.sql.generator import BIRD
 
     return {db: Pipeline(settings, catalogs[db], llm=llm, recorder=recorder, source="eval",
                          policy=bird_policy(db, tables_by_db), executor=executor,
                          prompts=prompts_for(db) if prompts_for else BIRD,
                          value_hints=hints_for(db) if hints_for else None, fewshot=fewshot,
-                         repair_on_error=repair_on_error, repair_on_empty=repair_on_empty)
+                         repair_on_error=repair_on_error, repair_on_empty=repair_on_empty,
+                         schema_retriever=SchemaRetriever(catalogs[db]) if retrieval else None)
             for db in sorted(catalogs)}
 
 

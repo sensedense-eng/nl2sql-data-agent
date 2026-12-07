@@ -83,6 +83,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="pipeline: bird-gen-v1 (ours) or the official baseline template (Q6)")
     ap.add_argument("--value-hints", action="store_true",
                     help="pipeline: configuration A+V, column value hints from data/bird/values/ (stage 3)")
+    ap.add_argument("--schema-retrieval", action="store_true",
+                    help="pipeline: T7 experiment, BM25 picks the tables shown in the prompt (schema.retriever)")
     ap.add_argument("--fewshot", action="store_true",
                     help="pipeline: configuration +F, 3 BIRD train examples by BM25 (data/bird/train/fewshot_pool.jsonl)")
     ap.add_argument("--repair-on-error", action="store_true",
@@ -98,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.value_hints and (args.mode != "pipeline" or args.prompt == "official"):
         raise SystemExit("--value-hints needs --mode pipeline with --prompt ours (the official template is fixed)")
+    if args.schema_retrieval and (args.mode != "pipeline" or args.prompt == "official"):
+        raise SystemExit("--schema-retrieval needs --mode pipeline with --prompt ours")
     if args.fewshot and (args.mode != "pipeline" or args.prompt == "official"):
         raise SystemExit("--fewshot needs --mode pipeline with --prompt ours (the official template is fixed)")
     if (args.repair_on_error or args.repair_on_empty) and (args.mode != "pipeline" or args.prompt == "official"):
@@ -164,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
                 from data_agent.bird.fewshot import load_fewshot
                 fewshot = load_fewshot({it.db_id for it in items})   # every evaluation database is forbidden
                 config["fewshot"] = fewshot.config()
+            if args.schema_retrieval:
+                from data_agent.schema.retriever import PARAMS as RPARAMS, VERSION as RVERSION
+                config["retrieval"] = {"version": RVERSION, "params": RPARAMS}
             # A runs carry no "value_hints" / "fewshot" key, as before stage 3, so their --resume still matches
             repair = args.repair_on_error or args.repair_on_empty
             if repair:
@@ -171,7 +178,8 @@ def main(argv: list[str] | None = None) -> int:
                 config["repair"] = {"version": rp.VERSION, "max_repairs": rp.MAX_REPAIRS,
                                     "on_error": args.repair_on_error, "on_empty": args.repair_on_empty}
             pipes = bird_pipelines(settings, llm, TraceRecorder(settings), ex, tables, catalogs, prompts_for,
-                                   hints_for, fewshot, args.repair_on_error, args.repair_on_empty)
+                                   hints_for, fewshot, args.repair_on_error, args.repair_on_empty,
+                                   args.schema_retrieval)
             config.update({k: v for k, v in next(iter(pipes.values())).config_snapshot().items()
                            if k in ("prompt_version", "llm_provider", "llm_model", "thinking", "temperature")})
             predictor = pipeline_predictor(pipes)
@@ -200,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 RESUME_KEYS = ("llm_client", "llm_model", "thinking", "prompt_version", "official_prompt", "offpeak_only",
-               "value_hints", "fewshot", "repair")
+               "value_hints", "fewshot", "repair", "retrieval")
 
 
 def resume_mismatch(stored: dict, now: dict) -> dict:
