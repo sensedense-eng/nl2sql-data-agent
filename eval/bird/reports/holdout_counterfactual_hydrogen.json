@@ -1,0 +1,133 @@
+{
+ "runs": [
+  {
+   "eval_run_id": "ec26eb1c-2087-4886-84e7-ef6f8d1a5529",
+   "config_name": "holdout-Derr-hy",
+   "git_commit": "7a958af4d5bcb9cff3c4ba833a18bb4ee3a2eba3",
+   "subset": "holdout",
+   "llm_model": "gemini-4-hydrogen",
+   "thinking": "low",
+   "n": 450,
+   "A": {
+    "correct": 358,
+    "ex": 0.7956,
+    "wilson95": [
+     0.7559,
+     0.8302
+    ]
+   },
+   "A+D-err": {
+    "correct": 360,
+    "ex": 0.8,
+    "wilson95": [
+     0.7606,
+     0.8343
+    ]
+   },
+   "fixed": [
+    "417",
+    "449"
+   ],
+   "gain": 2,
+   "mcnemar_exact_p": 0.5,
+   "triggered": 2,
+   "triggers": {
+    "error": 1,
+    "guard": 1
+   },
+   "repair_calls": 2,
+   "repair_results": {
+    "executed": 2
+   },
+   "triggered_not_fixed": [],
+   "cost_usd": 5.666368,
+   "repair_cost_usd": 0.013424,
+   "calls": 452,
+   "prompt_tokens": 1829330,
+   "cached_tokens": 10875,
+   "thoughts_tokens": 320859,
+   "latency_ms": {
+    "median": 4586,
+    "p90": 7431,
+    "max": 126763,
+    "sum_s": 2632
+   },
+   "by": {
+    "db": {
+     "california_schools": {
+      "n": 44,
+      "A": 25,
+      "A+D-err": 25
+     },
+     "card_games": {
+      "n": 62,
+      "A": 53,
+      "A+D-err": 53
+     },
+     "codebase_community": {
+      "n": 28,
+      "A": 22,
+      "A+D-err": 22
+     },
+     "debit_card_specializing": {
+      "n": 11,
+      "A": 4,
+      "A+D-err": 4
+     },
+     "european_football_2": {
+      "n": 28,
+      "A": 25,
+      "A+D-err": 25
+     },
+     "financial": {
+      "n": 41,
+      "A": 29,
+      "A+D-err": 29
+     },
+     "formula_1": {
+      "n": 50,
+      "A": 44,
+      "A+D-err": 44
+     },
+     "student_club": {
+      "n": 33,
+      "A": 20,
+      "A+D-err": 20
+     },
+     "superhero": {
+      "n": 45,
+      "A": 40,
+      "A+D-err": 40
+     },
+     "thrombosis_prediction": {
+      "n": 79,
+      "A": 69,
+      "A+D-err": 71
+     },
+     "toxicology": {
+      "n": 29,
+      "A": 27,
+      "A+D-err": 27
+     }
+    },
+    "difficulty": {
+     "challenging": {
+      "n": 415,
+      "A": 335,
+      "A+D-err": 337
+     },
+     "moderate": {
+      "n": 28,
+      "A": 18,
+      "A+D-err": 18
+     },
+     "simple": {
+      "n": 7,
+      "A": 5,
+      "A+D-err": 5
+     }
+    }
+   }
+  }
+ ]
+}
