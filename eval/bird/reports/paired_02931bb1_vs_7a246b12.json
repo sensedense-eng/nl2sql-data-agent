@@ -1,0 +1,60 @@
+{
+ "n_common": 50,
+ "new_right_base_wrong": [],
+ "new_wrong_base_right": [
+  "87",
+  "254",
+  "307",
+  "454"
+ ],
+ "both_right": 36,
+ "both_wrong": [
+  "30",
+  "40",
+  "168",
+  "171",
+  "215",
+  "221",
+  "239",
+  "258",
+  "365",
+  "419"
+ ],
+ "mcnemar_exact_p": 0.125,
+ "base": {
+  "correct": 40,
+  "rate": 0.8,
+  "wilson95": [
+   0.6696,
+   0.8876
+  ]
+ },
+ "new": {
+  "correct": 36,
+  "rate": 0.72,
+  "wilson95": [
+   0.5833,
+   0.8253
+  ]
+ },
+ "only_in_base": [],
+ "only_in_new": [],
+ "base_eval_run_id": "7a246b12-10cb-495f-9160-4a7950e30dab",
+ "new_eval_run_id": "02931bb1-ee70-4204-9299-e800fc30eb9a",
+ "guard_files": {
+  "src/data_agent/sql/guard.py": "adeb7a61beb6a1ffdcd9aa556a7a3439e6f74eaf",
+  "src/data_agent/bird/policy.py": "a0ac979e186ac17eead729c9733301758281bfe2"
+ },
+ "types_only": {
+  "base": [
+   "168",
+   "419"
+  ],
+  "new": [
+   "168",
+   "419"
+  ],
+  "added": [],
+  "removed": []
+ }
+}
