@@ -182,3 +182,17 @@ def test_resume_refuses_changed_settings():
     assert rb.resume_mismatch(stored, dict(stored)) == {}
     assert rb.resume_mismatch(stored, {**stored, "prompt_version": "bird-gen-v1"}) == \
         {"prompt_version": ("bird-official-5b256b5a", "bird-gen-v1")}
+
+
+def test_holdout_is_full_minus_smoke(monkeypatch):
+    import importlib.util
+    import pathlib
+    spec = importlib.util.spec_from_file_location("run_bird", pathlib.Path(__file__).parents[2] / "eval" / "run_bird.py")
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    monkeypatch.setattr(rb, "read_ids", lambda: [1, 3])
+    chosen, spec_ = rb.select(ITEMS, "holdout")
+    assert [it.question_id for it in chosen] == [0, 2] and spec_["subset"] == "holdout"
+    monkeypatch.setattr(rb, "read_ids", lambda: [1, 99])
+    with pytest.raises(SystemExit):
+        rb.select(ITEMS, "holdout")

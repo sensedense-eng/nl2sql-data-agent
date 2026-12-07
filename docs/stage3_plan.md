@@ -58,12 +58,12 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T3 | A+V 测试 | 匹配单元测试；Olist 泄露测试（含阳性对照）；BIRD smoke 50 的离线召回率 | T2 | 进行中 |
 | T4 | DeepSeek 开发 smoke：A、A+V | 各 1 次，思考 off，配对比较 | T1、T3 | 完成：A 40.0%，A+V 44.0%，McNemar p = 0.69，$0.018（`docs/smoke_deepseek_A_vs_AV.md`） |
 | T5 | +F few-shot（建在 A 上，S3-13） | BIRD train 转写为 PG（限时 1 个工作日，失败率 > 30% 改人工约 30 条，D8）；相似度检索；Olist 示例 | T4 | 已实现并评估（`bc7e1da`，F-1..F-4）：DeepSeek A 64/150 → +F 52/150（3 对不一致 6、7、5，均超过噪声最大值 4）；hydrogen 40 → 36（p = 0.125）。没有因 +F 新增的"值对、类型错"题。报告 `docs/smoke_fewshot_F.md`；**已退出累加链**（S3-15），作为负结果记录 |
-| T6 | +R 自修复（建在 A 上，S3-15） | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 已实现并评估（`b814c47`）：D-err 同一次运行内精确增益 DeepSeek +1/150、hydrogen +1/50，不会让题变错，修复作废 0 次；D-all 在 Olist 金标题上未触发（6 次全 20/20），RLS 探针通过。报告 `docs/smoke_repair_R.md`；是否进入累加链**等你决定**（Q3-13、Q3-14） |
+| T6 | +R 自修复（建在 A 上，S3-15；D-err 进入最终配置，S3-16） | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 已实现并评估（`b814c47`）：D-err 同一次运行内精确增益 DeepSeek +1/150、hydrogen +1/50，不会让题变错，修复作废 0 次；D-all 在 Olist 金标题上未触发（6 次全 20/20），RLS 探针通过。报告 `docs/smoke_repair_R.md`；D-err 进入最终配置，D-all 推迟到 F3（S3-16） |
 | T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 未开始 |
 | T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 未开始 |
 | T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 未开始 |
 | T10 | hydrogen 正式 smoke | A+V（已完成，负结果）、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | A+V 72%、+F 72%、D-err 76%（A 80%）已完成；D-all 不在 BIRD 上跑（S3-15）；schema 检索未开始 |
-| T11 | holdout 全量 | 配置 A 450 题 1 次（$5.36）、最终配置 450 题 1 次（$6.70，以 smoke 实测替换估算后再请你确认） | T10 | 未开始 |
+| T11 | holdout 全量（S3-16） | hydrogen D-err 450 题 1 次（上限 $8），同次运行反事实口径给出 A 和 A + D-err；DeepSeek D-err 3 次（低谷，每次上限 $0.15） | T10 | 进行中 |
 | T13 | （待定）DeepSeek holdout 配对 | 最终配置确定后，考虑用 DeepSeek（思考 off、低谷时段）在 holdout 450 题上也跑"A 对最终配置"的配对比较，作为第二个模型的佐证。见 Q3-9。**届时由你确认** | T11 | 待定 |
 | T12 | 第 3 阶段小结 | 由脚本从 `meta.eval_run` 生成数字；头条是 holdout 上 A 与最终配置的配对比较 | T11 | 未开始 |
 
@@ -113,8 +113,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | Q3-10 | ~~多列歧义（第 21 题）~~ | 已决定（S3-13）：P1–P3 暂不实施，P1 记为后续方向 |
 | Q3-11 | ~~+F、+R 建在 A 还是 A+V 上~~ | 已决定（S3-13）：建在 A 上，A+V 退出累加链 |
 | Q3-12 | ~~+F 是否退出累加链~~ | 已决定（S3-15）：退出，作为负结果记录，不试变体 |
-| Q3-13 | D-err 是否进入累加链（最终配置 = A + D-err）；holdout 是否只跑一次 D-err，用同一次运行内的精确对照代替 A 和最终配置的两次独立运行（`docs/stage3_wrapup_proposal.md`） | 进入；holdout 按收尾建议 §2.1 |
-| Q3-14 | D-all 是否推迟到 Olist F3 再评估（金标题已饱和） | 推迟，`repair_on_empty` 默认关闭 |
+| Q3-13 | ~~D-err 是否进入累加链；holdout 怎么跑~~ | 已决定（S3-16） |
+| Q3-14 | ~~D-all 何时评估~~ | 已决定（S3-16）：推迟到 F3 |
 
 ## A+V 实现说明（2026-12-07）
 
@@ -321,3 +321,4 @@ python eval/run_bird.py --mode pipeline --config AV-ds --subset smoke --provider
 | S3-13 | 2026-12-07 | **A+V 退出累加链**（你的决定，Q3-10、Q3-11）：+F、+R 建在配置 A 上。列值提示的代码和测试保留，在第 3 阶段报告中作为**负结果**完整记录：机制、离线召回、两个模型的配对结果、噪声基准、第 21 题的原因（`docs/smoke_deepseek_A_vs_AV.md`、`docs/smoke_noise_and_hydrogen_AV.md`）。多列歧义的 P1–P3 暂不实施，P1 记为后续方向。hydrogen 噪声基准不测 |
 | S3-14 | 2026-12-07 | **待定**：在 Olist 口语版金标题（F3）上重新评估列值提示（中文提问、外文取值的场景），届时再决定 |
 | S3-15 | 2026-12-07 | **+F 退出累加链**（你的决定，Q3-12）：作为负结果完整记录（照搬示例结构的证据：161、307；`INNER JOIN` 0 → 35/150 和 0 → 21/50；示例中的 `DOUBLE PRECISION` 改变了少数题的输出类型，但没有导致判错），代码和测试保留，默认关闭（`--fewshot` 不加即为关闭），不试变体。T6（+R）建在 A 上：D-err 在 BIRD 上评估（DeepSeek ×3 低谷 + hydrogen ×1，与已有 A 配对），D-all 只在 Olist 上评估；+R 报告统计时延 |
+| S3-16 | 2026-12-07 | **最终配置 = A + D-err**（你的决定，Q3-13）。holdout 450 题只跑一次 hydrogen（思考 low）D-err，预算上限 $8；用同一次运行内的反事实口径（触发修复的题在 A 中判错，其余不变）同时报告 A 和 A + D-err；另跑 DeepSeek（思考 off）D-err 3 次，只在低谷时段，每次上限 $0.15。头条按 holdout 450 题报告，smoke 50 题单列。**D-all 推迟到 Olist 口语版金标题（F3）时评估**（Q3-14），`repair_on_empty` 默认关闭。聚合查询在无权限时返回一行 NULL 的问题在 T8、T9 中处理：结论措辞区分"权限范围内没有数据"和"值为 0"，自然语言层安全集加对应用例 |

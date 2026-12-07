@@ -3,6 +3,7 @@
     python eval/run_bird.py --mode selfcheck-raw   --subset full     # self-check 1
     python eval/run_bird.py --mode selfcheck-guard --subset full     # self-check 2
     python eval/run_bird.py --mode selfcheck-raw   --subset ids:3,21
+    python eval/run_bird.py --mode selfcheck-raw   --subset holdout   # full minus smoke (450, D20)
     python eval/run_bird.py --mode selfcheck-raw   --subset full --resume <eval_run_id>
     python eval/run_bird.py --mode pipeline --config A --subset smoke --budget-usd 3   # real LLM calls
 
@@ -49,13 +50,19 @@ def select(items, subset: str):  # type: ignore[no-untyped-def]
         ids = set(read_ids())
         return [it for it in items if it.question_id in ids], {"subset": "smoke", "seed": SEED,
                                                                  "file": SMOKE_PATH.name}
+    if subset == "holdout":   # D20: the 450 items outside smoke, the headline set
+        ids = set(read_ids())
+        chosen = [it for it in items if it.question_id not in ids]
+        if len(chosen) != len(items) - len(ids):
+            raise SystemExit("smoke ids not all in the item list: holdout would be wrong")
+        return chosen, {"subset": "holdout", "excludes": "smoke", "seed": SEED, "file": SMOKE_PATH.name}
     if subset.startswith("ids:"):
         ids = {int(x) for x in subset[4:].split(",") if x.strip()}
         chosen = [it for it in items if it.question_id in ids]
         if len(chosen) != len(ids):
             raise SystemExit(f"unknown ids: {sorted(ids - {it.question_id for it in chosen})}")
         return chosen, {"subset": "ids", "ids": sorted(ids)}
-    raise SystemExit(f"--subset must be full, smoke or ids:..., not {subset!r}")
+    raise SystemExit(f"--subset must be full, smoke, holdout or ids:..., not {subset!r}")
 
 
 def main(argv: list[str] | None = None) -> int:
