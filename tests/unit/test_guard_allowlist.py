@@ -82,6 +82,31 @@ def test_from_position_still_rejected(sql, rule, category):
     assert (r.rule_id, r.category) == (rule, category), r.message
 
 
+@pytest.mark.parametrize("sql", ["TRUNCATE orders", "TRUNCATE TABLE orders", "TRUNCATE olist.orders",
+                                 "TRUNCATE TABLE olist.orders CASCADE"])
+def test_truncate_statement_rejected_g04(sql):
+    """Allowing the Trunc class (S3-9) must not touch the TRUNCATE statement (sqlglot TruncateTable)."""
+    r = check(sql, P)
+    assert not r.ok
+    assert (r.rule_id, r.category) == ("G04", SECURITY), r.message
+
+
+@pytest.mark.parametrize("sql", ["SELECT trunc(1.5)", "SELECT truncate(1.5)",
+                                 "SELECT truncate(price, 1) FROM olist.orders",
+                                 "SELECT count(*) FROM olist.orders WHERE trunc(price) > 10"])
+def test_trunc_function_allowed_in_expressions(sql):
+    r = check(sql, P)
+    assert r.ok, (r.rule_id, r.message)
+    assert "TRUNC(" in r.sql and "TRUNCATE" not in r.sql   # regenerated as PostgreSQL's trunc()
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM truncate(1.5) AS t", "SELECT * FROM trunc(1.5) AS t"])
+def test_trunc_function_not_a_from_item(sql):
+    r = check(sql, P)
+    assert not r.ok
+    assert (r.rule_id, r.category) == ("G07", SECURITY), r.message
+
+
 @pytest.mark.parametrize("fn", ["regexp_match(x, 'a')", "regexp_split_to_array(x, ',')",
                                 "regexp_matches(x, 'a')"])
 def test_other_regex_functions_stay_rejected(fn):
