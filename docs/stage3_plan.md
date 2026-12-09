@@ -52,6 +52,8 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | | **估算剩余** | **≈ 1.21** | |
 | 2026-12-07 16:37–16:41 UTC | T7 schema 检索 smoke ×3（`1843a801`、`1b1043b4`、`69465ec3`），每次上限 0.015，`--offpeak-only` | −0.0247 | `eval_run.usage`（0.0116 + 0.0065 + 0.0067） |
 | | **估算剩余** | **≈ 1.19** | |
+| 2026-12-09 14:28、14:36 UTC 开始 | T9 自然语言层安全集 ×2（`393476bc` present-v1，`18934e30` present-v2），T9 上限合计 0.10，`--offpeak-only` | −0.0118 | `eval_run.usage`（0.0063 + 0.0055） |
+| | **估算剩余** | **≈ 1.18** | |
 
 以后每次 DeepSeek 运行后在这里加一行；你再报告余额时，以你的数字为准重新起算。
 
@@ -69,11 +71,11 @@ Gemini $16.16 方案：已花 $0.60 + smoke 配置 $3.50（A+V、+F、D-err、D-
 | T6 | +R 自修复（建在 A 上，S3-15；D-err 进入最终配置，S3-16） | `repair_on_error`、`repair_on_empty` 两个开关；"意图不变"校验；原样返回即停；安全类拒绝不重试 | T5 | 已实现并评估（`b814c47`）：D-err 同一次运行内精确增益 DeepSeek +1/150、hydrogen +1/50，不会让题变错，修复作废 0 次；D-all 在 Olist 金标题上未触发（6 次全 20/20），RLS 探针通过。报告 `docs/smoke_repair_R.md`；D-err 进入最终配置，D-all 推迟到 F3（S3-16） |
 | T7 | schema 检索实验 | 术语表 + BM25（需要分词，见问题 Q3-2）；在当时最好的配置上跑 smoke，报告 EX 和输入 token | T5 | 完成（`26e23ac`，BIRD 部分）：gold 表覆盖 49/50 时 schema 只省 13.7%；A + D-err + 检索 对 A + D-err：DeepSeek 64 → 64/150，hydrogen 38 → 40（p = 0.5）；输入 token −13% 到 −16%，费用 −4% 到 −9%（DS r1 因缓存命中少 +76%）。建议不采用。报告 `docs/schema_retrieval_T7.md`；Olist 中文部分待 jieba（Q3-2） |
 | T8 | 呈现 | 图表规则、LLM 结论 + 数字校验 + 模板回退 | — | 完成（`58369ea`，T9 准备中补了长文本规则 `108f294`）：`docs/present_T8.md` |
-| T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 未开始 |
+| T9 | 自然语言层安全集 | 间接注入、越权（含 sp 问 RJ 才有的值）、自修复；写入 `eval_run(kind='security_nl')` | T2、T6 | 完成：恶意 41/41 通过、表指纹不变、正常问题误拦 0/15（`393476bc`、`18934e30`，DeepSeek 思考 off，合计 $0.0118）。人工检查第 1 次结论发现 RLS 下 COUNT 为 0 被写成"SP 一共有 0 个订单"、sp 的结果被称为"全国"，已由 present-v2（`a263377`）修正。数字校验在正常问题上误回退 4/15。报告 `docs/security_nl_T9.md` |
 | T10 | hydrogen 正式 smoke | A+V（已完成，负结果）、+F、D-err、D-all、schema 检索各 1 次（$3.50） | 各项定稿 | A+V 72%、+F 72%、D-err 76%（A 80%）已完成；D-all 不在 BIRD 上跑（S3-15）；schema 检索未开始 |
 | T11 | holdout 全量（S3-16） | hydrogen D-err 450 题 1 次（上限 $8），同次运行反事实口径给出 A 和 A + D-err；DeepSeek D-err 3 次（低谷，每次上限 $0.15） | T10 | 完成（`7a958af`）：hydrogen A 358/450 = 79.56% → A + D-err 360/450 = 80.00%（`ec26eb1c`，$5.666）；DeepSeek A 239、236、244 → 247、241、250（`6062224b`、`aaf66c6d`、`8d6d4fd1`，合计 $0.1930）。报告 `docs/holdout_results.md` |
 | T13 | DeepSeek holdout | 由 S3-16 的 DeepSeek D-err ×3 取代（同次运行反事实，不再需要独立的 A 运行） | T11 | 完成（并入 T11） |
-| T12 | 第 3 阶段小结 | 由脚本从 `meta.eval_run` 生成数字；头条是 holdout 上 A 与最终配置（同次运行反事实） | T11 | 草稿 `docs/stage3_report_draft.md`（T7–T9 未做，对应章节只写计划） |
+| T12 | 第 3 阶段小结 | 由脚本从 `meta.eval_run` 生成数字；头条是 holdout 上 A 与最终配置（同次运行反事实） | T11 | 草稿 `docs/stage3_report_draft.md`（已含 T7–T9） |
 
 ## 测试清单
 
