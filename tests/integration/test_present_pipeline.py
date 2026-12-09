@@ -60,7 +60,7 @@ def test_sp_asking_rj_null_aggregate_is_not_zero(settings, catalog):
     assert "没有销售" not in p.conclusion and "权限" in p.conclusion and "不等于 0" in p.conclusion
     steps, events, config = steps_of(r.run_id)
     assert [s for s, _ in steps] == ["generate", "guard", "execute", "chart", "summarize"]
-    assert config["present"]["version"] == "present-v1"
+    assert config["present"]["version"] == "present-v2"
     assert not events
 
 
@@ -95,3 +95,13 @@ def test_no_presenter_keeps_configuration_a(settings, catalog):
         r = p.ask("各状态订单数", "hq")
         assert "present" not in p.config_snapshot()
     assert r.presentation is None and len(llm.calls) == 1
+
+
+def test_rj_asking_sp_count_zero_is_not_reported_as_zero(settings, catalog):
+    """T9 np05: RLS hides every SP order from rj, so COUNT(*) returns 0 (not NULL). No LLM call."""
+    sql = "```sql\nSELECT count(*) AS order_count FROM olist.orders WHERE customer_state = 'SP'\n```"
+    r, llm = run(settings, catalog, [sql, "SP 一共有 0 个订单。"], "SP 一共有多少订单？", "rj")
+    assert r.status == "ok" and r.execution.rows == [(0,)]
+    p = r.presentation
+    assert p.fallback_reason == "zero_single_row_scoped" and len(llm.calls) == 1
+    assert "0 个订单" not in p.conclusion and "权限" in p.conclusion

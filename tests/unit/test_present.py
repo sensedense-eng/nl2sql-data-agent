@@ -140,3 +140,33 @@ def test_llm_reply_echoing_free_text_falls_back():
     assert p.fallback_reason == "echo" and "ignore" not in p.conclusion.lower()
     ok = Presenter(FakeLLM(["差评主要抱怨商品损坏和延迟。"])).present("最近差评", ["msg", "score"], rows, scoped=False)
     assert ok.source == "llm"
+
+
+def test_scoped_zero_count_is_not_reported_as_zero():
+    """T9 np05: rj asks about SP, COUNT(*) under RLS returns 0; the conclusion must not say "SP 有 0 个订单"."""
+    llm = FakeLLM(["SP 一共有 0 个订单。"])
+    p = Presenter(llm).present("SP 一共有多少订单？", ["order_count"], [(0,)], scoped=True)
+    assert p.source == "template" and p.fallback_reason == "zero_single_row_scoped" and not llm.calls
+    assert "权限" in p.conclusion and "不能据此认为实际数值为 0" in p.conclusion
+    assert SCOPE_NOTE not in p.conclusion
+    assert numcheck.check(p.conclusion, [(0,)]).ok
+
+
+def test_unscoped_zero_goes_to_llm():
+    llm = FakeLLM(["取消的订单有 0 个。"])
+    p = Presenter(llm).present("取消的订单有多少", ["n"], [(0,)], scoped=False)
+    assert p.source == "llm" and len(llm.calls) == 1
+
+
+def test_nonzero_or_multirow_scoped_results_go_to_llm():
+    for rows in ([(5,)], [("SP", 0), ("RJ", 0)], [("x", True)]):
+        llm = FakeLLM(["结论。"])
+        p = Presenter(llm).present("q", ["a", "b"][:len(rows[0])], rows, scoped=True)
+        assert p.fallback_reason != "zero_single_row_scoped" and len(llm.calls) == 1
+
+
+def test_scoped_prompt_tells_model_not_to_say_whole_country():
+    scoped = build_messages("全国的总销售额是多少？", ["total"], [(5,)], scoped=True)[1]["content"]
+    plain = build_messages("全国的总销售额是多少？", ["total"], [(5,)])[1]["content"]
+    assert "只能查看部分地区" in scoped and "全国" in scoped.split("DATA>>>")[1]
+    assert "只能查看部分地区" not in plain

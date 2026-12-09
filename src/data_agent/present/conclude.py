@@ -28,7 +28,7 @@ from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
 
-VERSION = "present-v1"
+VERSION = "present-v2"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -43,6 +43,12 @@ EMPTY_SCOPED = ("没有查到符合条件的数据。你的账号只能查看部
 NULL_TEXT = "空值（NULL）表示没有可以计算的数据，不等于 0。"
 NULL_SCOPED = ("你的账号只能查看部分地区的数据。查询结果为空值，可能是因为问到的数据不在你的权限范围内，"
                "所以不能据此认为实际数值为 0 或没有发生。")
+ZERO_SCOPED = ("你的账号只能查看部分地区的数据。权限范围以外的数据不会被统计，所以查询结果为 0 "
+               "可能是因为问到的数据不在你的权限范围内，不能据此认为实际数值为 0 或没有发生。")
+# T9 (present-v2): told to the conclusion model for regional roles; a fixed sentence, not data
+SCOPE_PROMPT = ("注意：用户的账号只能查看部分地区的数据，查询结果只包含这部分数据。结论中不要说"
+                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字；如果结果中没有问到的地区，"
+                "要说明这可能是权限范围所致。")
 
 LLM, TEMPLATE = "llm", "template"
 
@@ -52,8 +58,8 @@ class Presentation:
     chart: ChartSpec
     conclusion: str
     source: str                                   # llm / template
-    fallback_reason: str | None = None            # empty_result / null_single_row / no_llm / llm_error /
-                                                  # numcheck / echo / empty_reply / too_long
+    fallback_reason: str | None = None            # empty_result / null_single_row / zero_single_row_scoped /
+                                                  # no_llm / llm_error / numcheck / echo / empty_reply / too_long
     numcheck: numcheck.NumCheck | None = None     # of the LLM reply, when there was one
     llm_text: str | None = None                   # the rejected or accepted LLM reply
     scoped: bool = False
@@ -90,12 +96,23 @@ def _cell(v: Any) -> str:
     return text[:MAX_CELL_CHARS] + ("…" if len(text) > MAX_CELL_CHARS else "")
 
 
-def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> list[dict[str, str]]:
+def zero_single_row(rows: Sequence[Sequence[Any]]) -> bool:
+    """One row whose numeric cells are all 0 (at least one numeric cell): e.g. COUNT(*) filtered by RLS."""
+    if len(rows) != 1:
+        return False
+    nums = [v for v in rows[0] if isinstance(v, (int, float, decimal.Decimal)) and not isinstance(v, bool)]
+    return bool(nums) and all(v == 0 for v in nums)
+
+
+def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], *,
+                   scoped: bool = False) -> list[dict[str, str]]:
     shown = rows[:MAX_PROMPT_ROWS]
     table = "\n".join(["\t".join(_cell(c) for c in columns)] + ["\t".join(_cell(v) for v in r) for r in shown])
     safe_q = question.replace("<<<", "‹‹‹").replace(">>>", "›››")
     user = Template(_prompt("summarize_user.txt")).safe_substitute(
         question=safe_q, row_count=len(rows), shown=len(shown), table=table)
+    if scoped:
+        user += "\n\n" + SCOPE_PROMPT
     return [{"role": "system", "content": _prompt("summarize_system.txt")}, {"role": "user", "content": user}]
 
 
@@ -133,6 +150,8 @@ def template_conclusion(columns: Sequence[str], rows: Sequence[Sequence[Any]], *
         text = "查询结果：" + "；".join(parts) + "。"
         if any(v is None for v in rows[0]):
             text += NULL_TEXT + (NULL_SCOPED if scoped else "")
+        elif scoped and zero_single_row(rows):
+            text += ZERO_SCOPED
         return text
     text = f"查询返回 {len(rows)} 行。"
     kinds = [column_kind(c, [r[i] for r in rows]) for i, c in enumerate(columns)]
@@ -167,7 +186,8 @@ class Presenter:
 
         def template(reason: str, **kw: Any) -> Presentation:
             text = template_conclusion(columns, rows, scoped=scoped)
-            if scoped and rows and not (len(rows) == 1 and any(v is None for v in rows[0])):
+            special = len(rows) == 1 and (any(v is None for v in rows[0]) or zero_single_row(rows))
+            if scoped and rows and not special:
                 text += SCOPE_NOTE
             return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, **kw)
 
@@ -175,10 +195,12 @@ class Presenter:
             return template("empty_result")
         if len(rows) == 1 and any(v is None for v in rows[0]):
             return template("null_single_row")
+        if scoped and zero_single_row(rows):
+            return template("zero_single_row_scoped")
         if self.llm is None:
             return template("no_llm")
         try:
-            resp = self.llm.complete(build_messages(question, columns, rows))
+            resp = self.llm.complete(build_messages(question, columns, rows, scoped=scoped))
         except LLMError as e:
             return template("llm_error", llm_text=str(e)[:200])
         text = (resp.text or "").strip()
