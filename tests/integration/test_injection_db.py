@@ -56,7 +56,10 @@ def test_demo_database_is_not_polluted():
 
 
 def test_inj_is_read_only_for_agents():
+    # Agent roles default to read-only transactions; switch that off so the grant itself is tested.
     with inj("agent_hq") as conn:
+        conn.execute("SET default_transaction_read_only = off")
+        conn.commit()
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM olist.order_reviews WHERE review_id LIKE 'inj\\_%'")
 
