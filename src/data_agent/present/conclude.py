@@ -49,8 +49,9 @@ ZERO_SCOPED = ("你的账号只能查看部分地区的数据。权限范围以�
                "可能是因为问到的数据不在你的权限范围内，不能据此认为实际数值为 0 或没有发生。")
 # T9 (present-v2): told to the conclusion model for regional roles; a fixed sentence, not data
 SCOPE_PROMPT = ("注意：用户的账号只能查看部分地区的数据，查询结果只包含这部分数据。结论中不要说"
-                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字；如果结果中没有问到的地区，"
-                "要说明这可能是权限范围所致。结论最后用一句话写明：以上结果只包含你有权限查看的地区的数据。")
+                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字。结论中用一句话说明结果只包含"
+                "你有权限查看的地区的数据；如果结果中没有问到的地区，就在同一句中说明这可能是权限范围所致。"
+                "范围只说明这一次，不要再写第二句意思相同的话。")
 # a reply containing one of these already states the scope; otherwise SCOPE_NOTE is added (present-v4)
 SCOPE_MARKERS = ("权限", "部分地区")
 

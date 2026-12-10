@@ -38,7 +38,7 @@ TRACE_FIELDS = {
     "repair": {"input": ["trigger"], "output": ["sql", "error_code", "cost_usd"]},
     "intent_check": {"input": [], "output": ["ok", "missing"]},
     "chart": {"input": [], "output": ["kind", "x", "y", "reason"]},
-    "summarize": {"input": ["row_count", "scoped"], "output": ["source", "fallback_reason", "conclusion",
+    "summarize": {"input": ["row_count", "scoped"], "output": ["source", "fallback_reason", "conclusion", "scope_note_added",
                                                                 "cost_usd"]},
     "numcheck": {"input": [], "output": ["ok", "unmatched", "unmatched_identifiers"]},
 }

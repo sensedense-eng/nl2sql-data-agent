@@ -333,7 +333,7 @@ class Pipeline:
         run.step("chart", output=p.chart.as_dict())
         run.step("summarize", input={"row_count": ex.row_count, "scoped": p.scoped},
                  output={"source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
-                         "conclusion": p.conclusion,
+                         "conclusion": p.conclusion, "scope_note_added": p.scope_note_added,
                          "cost_usd": p.response.cost_usd if p.response is not None else None},
                  duration_ms=_ms(t), tokens=tokens)
         if p.numcheck is not None:
