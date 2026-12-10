@@ -13,6 +13,8 @@ RUN pip install --require-hashes -r requirements.txt
 COPY pyproject.toml .env.example ./
 COPY src ./src
 COPY db ./db
+COPY semantic/olist_tables.yaml ./semantic/olist_tables.yaml
+COPY config/llm_prices.yaml ./config/llm_prices.yaml
 COPY scripts/setup_db.py scripts/make_api_tokens.py scripts/migrate_meta.py scripts/compose_smoke.py ./scripts/
 COPY eval/security/injection_seed.sql ./eval/security/injection_seed.sql
 COPY tests/fixtures/olist_mini ./tests/fixtures/olist_mini

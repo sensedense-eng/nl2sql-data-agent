@@ -39,6 +39,17 @@ def test_compose_ports_bind_to_loopback_and_superuser_stays_in_init():
     assert services["init"]["command"][-1].count("tests/fixtures/olist_mini") == 1
 
 
+def test_runtime_files_the_services_read_are_in_the_image():
+    """Files read relative to the project root at service start-up (CI compose run 48623507435 failed on one)."""
+    from data_agent.llm.budget import PRICES_PATH
+    from data_agent.schema.catalog import DEFAULT_SEMANTIC
+    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    allowed = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+    for p in (DEFAULT_SEMANTIC, PRICES_PATH):
+        rel = p.relative_to(ROOT).as_posix()
+        assert f"COPY {rel} ./{rel}" in text and f"!{rel}" in allowed, rel
+
+
 def test_env_file_can_live_outside_the_project(tmp_path, monkeypatch):
     f = tmp_path / "secrets.env"
     f.write_text("PG_HOST=db.internal\nAPI_PORT=9000\n", encoding="utf-8")

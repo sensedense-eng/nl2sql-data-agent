@@ -28,6 +28,8 @@ def http(method: str, path: str, token: str | None = None) -> tuple[int, dict]:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
+    except (urllib.error.URLError, OSError) as e:      # not reachable: a failed check, not a crash
+        return 0, {"error": type(e).__name__}
 
 
 def main() -> int:
