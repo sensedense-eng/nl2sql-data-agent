@@ -272,6 +272,7 @@
 | U5 | 完成：`ui/app.py`（Streamlit）和 `ui/client.py`（只走 HTTP）。显示角色、生成的 SQL、guard 后实际执行的 SQL 和改写、结论（注明来源）、图表、表格、可展开的 trace；拦截时显示规则编号。测试：`test_ui.py`（AppTest + 假 API，3 个）、`test_ui_isolation.py`（静态导入检查）。本地用真实 API 试了两次：sp 问月度订单量（折线图、12 行）；hq 问 pg_sleep 被 guard 以 G08 拒绝 |
 | U6 | 完成：`mcp_server/`（`mcp` SDK 2.3.0 的 `MCPServer`，stdio）。四个工具都走 `service.core.Service`，角色由 `--role` 固定，`--no-ask` 只开放三个不花钱的工具。测试 `test_mcp.py` 6 个（SDK 进程内客户端）；另外用真实 stdio 子进程从 `C:\` 启动验证：sp 只看到 SP，`DROP` 被 G04 拒绝。配置说明 `docs/mcp_setup.md`（格式按 2026-12-11 的官方文档核对）。**桌面端的实际加载需要你来做**（完成标准 6） |
 | U8 | 完成：README（Mermaid 架构图、快速开始、API 状态码、4 张截图）、`docs/demo_script.md`（2 分钟，三角色同问、pg_sleep 被 G08 拦截、查看 trace）。演示脚本中的数字由 `run_sql` 实测（2017 年订单：hq 45,101，sp 17,760，rj 6,225），sp 页面上的 12 个月之和等于 17,760。UI 小改动：SQL 自动换行；trace 中 guard 和 execute 两步默认展开；拦截示例改为 pg_sleep（比生成 10 亿行更能稳定触发 guard）。已知问题：地区角色的结论中，模型自己写的范围说明和代码追加的固定说明会重复，属第 3 阶段的设计，本阶段不改（要改提示词就要重测） |
+| U9 | 完成：回归（2026-12-11，HEAD `f212b04`）：全部测试 1129 通过；SQL 安全集 203/203；BIRD 自检 2 `fa8448d3` 491/500，改写后结果不同的 0 道；Olist 金标题重放通过。小结见 `docs/stage4_summary.md` |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
