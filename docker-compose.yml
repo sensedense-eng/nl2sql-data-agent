@@ -1,0 +1,93 @@
+# Demo stack: postgres, init (one-off), api, worker, streamlit. Needs WSL2 + Docker Desktop on Windows.
+#   set POSTGRES_PASSWORD (superuser of this container only; used by the init service, nowhere else)
+#   optional: DEEPSEEK_API_KEY (without it questions answer "model unavailable"; health and auth still work)
+#   docker compose up -d --build     then open http://127.0.0.1:8501
+# Data: the synthetic fixture tests/fixtures/olist_mini, never the real Olist data. Ports bind to 127.0.0.1 only.
+name: nl2sql-data-agent
+
+x-app: &app
+  build: .
+  image: nl2sql-data-agent:local
+  environment: &app-env
+    PG_HOST: postgres
+    PG_PORT: "5432"
+    DATA_AGENT_ENV_FILE: /secrets/.env
+  volumes:
+    - secrets:/secrets
+  restart: "no"
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD for the postgres container}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  init:
+    <<: *app
+    environment:
+      <<: *app-env
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}   # superuser: this service only
+    command: ["sh", "-c", "python scripts/setup_db.py --data-dir tests/fixtures/olist_mini && python scripts/make_api_tokens.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0           # inside the container; published on the host's 127.0.0.1 only
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    command: ["python", "-m", "data_agent.service.api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    command: ["python", "-m", "data_agent.jobs.worker"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  streamlit:
+    <<: *app
+    environment:
+      <<: *app-env
+      API_URL: http://api:8000
+    command: ["python", "-m", "streamlit", "run", "src/data_agent/ui/app.py", "--server.address", "0.0.0.0",
+              "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  secrets:

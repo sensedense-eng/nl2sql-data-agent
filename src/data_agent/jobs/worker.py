@@ -29,6 +29,8 @@ class Worker:
         self.stop = threading.Event()
 
     def handle(self, job: Job) -> bool:
+        if self.service.llm is None:
+            return self.queue.fail(job, self.worker_id, "llm_unavailable")
         t0 = time.perf_counter()
         try:
             r = self.service.ask(job.question, job.role)
@@ -57,10 +59,10 @@ class Worker:
 
 def main() -> int:
     from data_agent.config import load_settings
-    from data_agent.service.core import service_llm
+    from data_agent.service.core import service_llm_or_none
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = load_settings()
-    service = Service(settings, source="api", llm=service_llm(settings), cache=True)
+    service = Service(settings, source="api", llm=service_llm_or_none(settings), cache=True)
     queue = JobQueue(settings)
     worker = Worker(service, queue)
     for sig in (signal.SIGINT, signal.SIGTERM):

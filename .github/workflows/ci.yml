@@ -69,3 +69,52 @@ jobs:
 
       - name: Tests (no LLM calls)
         run: python -m pytest -m "not llm and not bird_full" -ra  # no BIRD data in CI (stage2_plan)
+
+  compose:
+    # Docker Compose stack (stage 4): build the image, prove it holds no .env and no real data, bring the
+    # stack up on the synthetic fixture, smoke-test it (no LLM calls), tear it down.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+
+      - name: Throwaway superuser password for the postgres container
+        run: |
+          pw="$(openssl rand -hex 24)"
+          echo "::add-mask::$pw"
+          echo "POSTGRES_PASSWORD=$pw" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: docker compose build
+
+      - name: The image holds no .env and no data except the synthetic fixture
+        run: |
+          docker run --rm --entrypoint sh nl2sql-data-agent:local -c '
+            set -e
+            test ! -e /app/.env; test ! -e /app/data; test ! -e /secrets/.env
+            test -z "$(find / -xdev -name .env 2>/dev/null)"
+            test -z "$(find /app -name "*.csv" -not -path "/app/tests/fixtures/olist_mini/*")"
+            test -z "$(find /app -name "*.sqlite" -o -name "*.dump" -o -name "*.parquet")"
+            echo "image content OK"'
+
+      - name: Up (init loads the fixture; api and streamlit become healthy)
+        run: docker compose up -d
+
+      - name: Smoke (health, auth, RLS, guard; no LLM)
+        run: |
+          docker compose exec -T api python scripts/compose_smoke.py
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8501/_stcore/health
+          test "$(docker compose ps worker --format '{{.State}}')" = running
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/query -H 'Content-Type: application/json' -d '{"question":"x"}')"
+          test "$code" = 401
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Down
+        if: always()
+        run: docker compose down -v

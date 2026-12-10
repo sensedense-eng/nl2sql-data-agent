@@ -166,7 +166,8 @@ def resolve_role(role: str) -> str:
 
 
 def load_settings(env_path: Path | None = None) -> Settings:
-    path = env_path or PROJECT_ROOT / ".env"
+    # DATA_AGENT_ENV_FILE: Docker Compose keeps the generated credentials on a volume, never in the image
+    path = env_path or Path(os.environ.get("DATA_AGENT_ENV_FILE") or PROJECT_ROOT / ".env")
     values: dict[str, str | None] = dict(dotenv_values(path)) if path.exists() else {}
     for key in ENV_KEYS:
         if key in os.environ:
