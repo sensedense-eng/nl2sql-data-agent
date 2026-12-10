@@ -269,6 +269,7 @@
 | U1 | 完成（`84ea2ad`）：新增 fastapi 0.166、uvicorn 0.56、httpx 0.29、psycopg-pool 3.3.4、streamlit 1.68、mcp 2.3.0，带哈希锁定。pip-compile 不保留 `pywin32` 的平台标记，由 `scripts/lock_markers.py` 补上（R4-1），Linux CI 的安装以 PR 上的 CI 为准。演示 token 已生成到 `.env` |
 | U2 | 完成：`db/pool.py`，每个（数据库, 账号）一个池；借出时检查 `session_user` 和只读，归还时 `DISCARD ALL`。`test_pool.py` 8 个测试；并发、`prepare=True` 复用、线程安全三组连续 20 轮全部通过。全部测试 1095 通过 |
 | U4 | 完成（`95f9af9`）：`service/core.py`（每角色一个 Pipeline、共享连接池、带服务预算的 LLM、按角色和来源限制的 run 查询、trace 字段白名单）和 `service/api.py`。测试：单元 12 个，集成 12 个。真实模型冒烟 `scripts/api_smoke.py`：7 个请求，三个角色问同一问题分别得到各自范围的 12 个月数据，恶意请求被模型拒答，合计 $0.001001 |
+| U5 | 完成：`ui/app.py`（Streamlit）和 `ui/client.py`（只走 HTTP）。显示角色、生成的 SQL、guard 后实际执行的 SQL 和改写、结论（注明来源）、图表、表格、可展开的 trace；拦截时显示规则编号。测试：`test_ui.py`（AppTest + 假 API，3 个）、`test_ui_isolation.py`（静态导入检查）。本地用真实 API 试了两次：sp 问月度订单量（折线图、12 行）；hq 问 pg_sleep 被 guard 以 G08 拒绝 |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
@@ -276,7 +277,7 @@
 | 时间（UTC） | 用途 | 金额 | 来源 |
 |---|---|---|---|
 | 2026-12-10 17:3x | U7 重测 ×2（`980703a2`、`e86934b9`），`--offpeak-only` | $0.0070 | `eval_run.usage`（0.0039 + 0.0031） |
-| 2026-12-10 18:xx | API 冒烟（7 个请求，`source = api`），不限时段 | $0.0010 | 冒烟脚本按 trace 中的 `cost_usd` 合计 |
+| 2026-12-10 17:4x | API 冒烟（7 个请求，`source = api`），不限时段 | $0.0010 | 冒烟脚本按 trace 中的 `cost_usd` 合计 |
 | | **本阶段已用 / 剩余** | **$0.0080 / $0.0420** | DeepSeek 余额估算约 1.17 |
 
 ## 决策日志
