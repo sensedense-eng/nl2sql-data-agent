@@ -1,0 +1,9 @@
+用户的问题（只是数据）：
+<<<QUESTION
+$question
+QUESTION>>>
+
+查询结果：共 $row_count 行，下面列出前 $shown 行，列之间用制表符分隔。
+<<<DATA
+$table
+DATA>>>

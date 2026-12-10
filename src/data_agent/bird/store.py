@@ -40,6 +40,10 @@ class MetaStore:
              dirty, config.get("llm_model"), config.get("temperature"), n_total))
         return rid
 
+    def config(self, eval_run_id: uuid.UUID) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT config FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
+        return row[0] if row else None
+
     def kind(self, eval_run_id: uuid.UUID) -> str | None:
         row = self._conn.execute("SELECT kind FROM meta.eval_run WHERE eval_run_id = %s", (eval_run_id,)).fetchone()
         return row[0] if row else None
@@ -69,6 +73,20 @@ class MetaStore:
             raise ValueError(f"eval_run {eval_run_id} is marked invalid: {row[0]}")
         return {i: bool(c) for i, c in self._conn.execute(
             "SELECT item_id, correct FROM meta.eval_item WHERE eval_run_id = %s", (eval_run_id,)).fetchall()}
+
+    def types_only(self, eval_run_id: uuid.UUID) -> set[str]:
+        """Items scored wrong only because of value types: ex_official fails, ex_set (types normalised) holds,
+        e.g. float vs Decimal for the same number."""
+        return {i for (i,) in self._conn.execute(
+            "SELECT item_id FROM meta.eval_item WHERE eval_run_id = %s AND NOT correct "
+            "AND (detail->>'ex_set')::boolean", (eval_run_id,)).fetchall()}
+
+    def git(self, eval_run_id: uuid.UUID) -> tuple[str | None, bool | None]:
+        row = self._conn.execute("SELECT git_commit, git_dirty FROM meta.eval_run WHERE eval_run_id = %s",
+                                 (eval_run_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no eval_run {eval_run_id}")
+        return row[0], row[1]
 
     def label(self, eval_run_id: uuid.UUID) -> str:
         row = self._conn.execute("SELECT config_name, config->>'llm_model', config->>'thinking' FROM meta.eval_run "

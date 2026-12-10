@@ -52,6 +52,7 @@ class Prediction:
     tokens: int | None = None             # prompt + output + thinking
     run_id: uuid.UUID | None = None
     usage: dict[str, Any] | None = None   # per-call tokens and cost (pipeline mode)
+    repairs: list[dict[str, Any]] | None = None   # self-repair records (+R), None when repair is off
 
 
 Predictor = Callable[[BirdItem, Runner, uuid.UUID], Prediction]
@@ -92,7 +93,9 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
         usage = {"prompt_tokens": res.prompt_tokens, "output_tokens": res.completion_tokens,
                  "thoughts_tokens": res.reasoning_tokens, "cached_tokens": res.cached_tokens,
                  "cost_usd": res.cost_usd, "model": res.llm_model}
-        common = {"tokens": tokens, "run_id": res.run_id, "rewrites": list(res.rewrites), "usage": usage}
+        common = {"tokens": tokens, "run_id": res.run_id, "rewrites": list(res.rewrites), "usage": usage,
+                  "attempts": res.attempts, "repairs": res.repairs if pipelines[item.db_id].repair_on_error
+                  or pipelines[item.db_id].repair_on_empty else None}
         if res.generated_sql is None:
             return Prediction(None, None, blocked_by="generation", rule_id=res.error_code, message=res.message,
                               **common)
@@ -107,14 +110,22 @@ def pipeline_predictor(pipelines: dict[str, "Pipeline"]) -> Predictor:
 
 
 def bird_pipelines(settings: Any, llm: Any, recorder: Any, executor: Any, tables_by_db: dict[str, tuple[str, ...]],
-                   catalogs: dict[str, Any]) -> dict[str, "Pipeline"]:
+                   catalogs: dict[str, Any], prompts_for: Callable[[str], Any] | None = None,
+                   hints_for: Callable[[str], Any] | None = None, fewshot: Any | None = None,
+                   repair_on_error: bool = False, repair_on_empty: bool = False,
+                   retrieval: bool = False) -> dict[str, "Pipeline"]:
     """One Pipeline per database: its catalog (English CREATE TABLE text), its guard policy, the shared
-    bird_ro executor and the English prompt set."""
+    bird_ro executor, the English prompt set and, for configuration A+V, its column value hints."""
     from data_agent.agent.pipeline import Pipeline
+    from data_agent.schema.retriever import SchemaRetriever
     from data_agent.sql.generator import BIRD
 
     return {db: Pipeline(settings, catalogs[db], llm=llm, recorder=recorder, source="eval",
-                         policy=bird_policy(db, tables_by_db), executor=executor, prompts=BIRD)
+                         policy=bird_policy(db, tables_by_db), executor=executor,
+                         prompts=prompts_for(db) if prompts_for else BIRD,
+                         value_hints=hints_for(db) if hints_for else None, fewshot=fewshot,
+                         repair_on_error=repair_on_error, repair_on_empty=repair_on_empty,
+                         schema_retriever=SchemaRetriever(catalogs[db]) if retrieval else None)
             for db in sorted(catalogs)}
 
 
@@ -149,6 +160,8 @@ def score_item(item: BirdItem, gold: ExecResult, pred: Prediction, latency_ms: i
     }
     if pred.usage is not None:
         detail["llm"] = pred.usage
+    if pred.repairs is not None:
+        detail["repair"] = pred.repairs
     if pred.executed_sql and pred.executed_sql != pred.sql:
         detail["executed_sql"] = pred.executed_sql
     if gold.ok and r is not None and r.ok:

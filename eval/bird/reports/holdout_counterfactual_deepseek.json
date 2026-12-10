@@ -1,0 +1,459 @@
+{
+ "runs": [
+  {
+   "eval_run_id": "6062224b-23c6-4c7d-9ce3-886cedd9e4d1",
+   "config_name": "holdout-Derr-ds-r1",
+   "git_commit": "7a958af4d5bcb9cff3c4ba833a18bb4ee3a2eba3",
+   "subset": "holdout",
+   "llm_model": "deepseek-flash",
+   "thinking": "off",
+   "n": 450,
+   "A": {
+    "correct": 239,
+    "ex": 0.5311,
+    "wilson95": [
+     0.4849,
+     0.5768
+    ]
+   },
+   "A+D-err": {
+    "correct": 247,
+    "ex": 0.5489,
+    "wilson95": [
+     0.5027,
+     0.5943
+    ]
+   },
+   "fixed": [
+    "20",
+    "42",
+    "143",
+    "222",
+    "230",
+    "235",
+    "387",
+    "389"
+   ],
+   "gain": 8,
+   "mcnemar_exact_p": 0.0078125,
+   "triggered": 15,
+   "triggers": {
+    "error": 13,
+    "guard": 2
+   },
+   "repair_calls": 16,
+   "repair_results": {
+    "executed": 16
+   },
+   "triggered_not_fixed": [
+    "6",
+    "37",
+    "43",
+    "174",
+    "199",
+    "217",
+    "303"
+   ],
+   "cost_usd": 0.069379,
+   "repair_cost_usd": 0.00343,
+   "calls": 466,
+   "prompt_tokens": 1694780,
+   "cached_tokens": 1588352,
+   "thoughts_tokens": 0,
+   "latency_ms": {
+    "median": 1394,
+    "p90": 2311,
+    "max": 19857,
+    "sum_s": 740
+   },
+   "by": {
+    "db": {
+     "california_schools": {
+      "n": 44,
+      "A": 15,
+      "A+D-err": 17
+     },
+     "card_games": {
+      "n": 62,
+      "A": 39,
+      "A+D-err": 39
+     },
+     "codebase_community": {
+      "n": 28,
+      "A": 5,
+      "A+D-err": 6
+     },
+     "debit_card_specializing": {
+      "n": 11,
+      "A": 4,
+      "A+D-err": 4
+     },
+     "european_football_2": {
+      "n": 28,
+      "A": 19,
+      "A+D-err": 19
+     },
+     "financial": {
+      "n": 41,
+      "A": 13,
+      "A+D-err": 16
+     },
+     "formula_1": {
+      "n": 50,
+      "A": 35,
+      "A+D-err": 35
+     },
+     "student_club": {
+      "n": 33,
+      "A": 20,
+      "A+D-err": 20
+     },
+     "superhero": {
+      "n": 45,
+      "A": 27,
+      "A+D-err": 27
+     },
+     "thrombosis_prediction": {
+      "n": 79,
+      "A": 46,
+      "A+D-err": 48
+     },
+     "toxicology": {
+      "n": 29,
+      "A": 16,
+      "A+D-err": 16
+     }
+    },
+    "difficulty": {
+     "challenging": {
+      "n": 415,
+      "A": 222,
+      "A+D-err": 230
+     },
+     "moderate": {
+      "n": 28,
+      "A": 13,
+      "A+D-err": 13
+     },
+     "simple": {
+      "n": 7,
+      "A": 4,
+      "A+D-err": 4
+     }
+    }
+   }
+  },
+  {
+   "eval_run_id": "aaf66c6d-0c60-428e-b3cc-052cd6e489d6",
+   "config_name": "holdout-Derr-ds-r2",
+   "git_commit": "7a958af4d5bcb9cff3c4ba833a18bb4ee3a2eba3",
+   "subset": "holdout",
+   "llm_model": "deepseek-flash",
+   "thinking": "off",
+   "n": 450,
+   "A": {
+    "correct": 236,
+    "ex": 0.5244,
+    "wilson95": [
+     0.4783,
+     0.5702
+    ]
+   },
+   "A+D-err": {
+    "correct": 241,
+    "ex": 0.5356,
+    "wilson95": [
+     0.4894,
+     0.5811
+    ]
+   },
+   "fixed": [
+    "42",
+    "217",
+    "230",
+    "281",
+    "387"
+   ],
+   "gain": 5,
+   "mcnemar_exact_p": 0.0625,
+   "triggered": 12,
+   "triggers": {
+    "error": 10,
+    "guard": 2
+   },
+   "repair_calls": 13,
+   "repair_results": {
+    "executed": 12,
+    "unchanged": 1
+   },
+   "triggered_not_fixed": [
+    "6",
+    "24",
+    "37",
+    "43",
+    "184",
+    "235",
+    "389"
+   ],
+   "cost_usd": 0.06132,
+   "repair_cost_usd": 0.002575,
+   "calls": 463,
+   "prompt_tokens": 1685917,
+   "cached_tokens": 1596460,
+   "thoughts_tokens": 0,
+   "latency_ms": {
+    "median": 1374,
+    "p90": 1994,
+    "max": 10458,
+    "sum_s": 686
+   },
+   "by": {
+    "db": {
+     "california_schools": {
+      "n": 44,
+      "A": 16,
+      "A+D-err": 17
+     },
+     "card_games": {
+      "n": 62,
+      "A": 38,
+      "A+D-err": 38
+     },
+     "codebase_community": {
+      "n": 28,
+      "A": 6,
+      "A+D-err": 6
+     },
+     "debit_card_specializing": {
+      "n": 11,
+      "A": 4,
+      "A+D-err": 4
+     },
+     "european_football_2": {
+      "n": 28,
+      "A": 16,
+      "A+D-err": 16
+     },
+     "financial": {
+      "n": 41,
+      "A": 16,
+      "A+D-err": 18
+     },
+     "formula_1": {
+      "n": 50,
+      "A": 33,
+      "A+D-err": 34
+     },
+     "student_club": {
+      "n": 33,
+      "A": 20,
+      "A+D-err": 20
+     },
+     "superhero": {
+      "n": 45,
+      "A": 27,
+      "A+D-err": 27
+     },
+     "thrombosis_prediction": {
+      "n": 79,
+      "A": 44,
+      "A+D-err": 45
+     },
+     "toxicology": {
+      "n": 29,
+      "A": 16,
+      "A+D-err": 16
+     }
+    },
+    "difficulty": {
+     "challenging": {
+      "n": 415,
+      "A": 219,
+      "A+D-err": 224
+     },
+     "moderate": {
+      "n": 28,
+      "A": 13,
+      "A+D-err": 13
+     },
+     "simple": {
+      "n": 7,
+      "A": 4,
+      "A+D-err": 4
+     }
+    }
+   }
+  },
+  {
+   "eval_run_id": "8d6d4fd1-45aa-45ce-b16c-0cadcaac8392",
+   "config_name": "holdout-Derr-ds-r3",
+   "git_commit": "7a958af4d5bcb9cff3c4ba833a18bb4ee3a2eba3",
+   "subset": "holdout",
+   "llm_model": "deepseek-flash",
+   "thinking": "off",
+   "n": 450,
+   "A": {
+    "correct": 244,
+    "ex": 0.5422,
+    "wilson95": [
+     0.496,
+     0.5877
+    ]
+   },
+   "A+D-err": {
+    "correct": 250,
+    "ex": 0.5556,
+    "wilson95": [
+     0.5094,
+     0.6008
+    ]
+   },
+   "fixed": [
+    "42",
+    "217",
+    "235",
+    "281",
+    "387",
+    "389"
+   ],
+   "gain": 6,
+   "mcnemar_exact_p": 0.03125,
+   "triggered": 15,
+   "triggers": {
+    "error": 14,
+    "guard": 1
+   },
+   "repair_calls": 17,
+   "repair_results": {
+    "executed": 16,
+    "unchanged": 1
+   },
+   "triggered_not_fixed": [
+    "4",
+    "6",
+    "11",
+    "24",
+    "37",
+    "43",
+    "150",
+    "213",
+    "303"
+   ],
+   "cost_usd": 0.062322,
+   "repair_cost_usd": 0.003328,
+   "calls": 467,
+   "prompt_tokens": 1699490,
+   "cached_tokens": 1609131,
+   "thoughts_tokens": 0,
+   "latency_ms": {
+    "median": 1345,
+    "p90": 2083,
+    "max": 11520,
+    "sum_s": 684
+   },
+   "by": {
+    "db": {
+     "california_schools": {
+      "n": 44,
+      "A": 16,
+      "A+D-err": 17
+     },
+     "card_games": {
+      "n": 62,
+      "A": 40,
+      "A+D-err": 40
+     },
+     "codebase_community": {
+      "n": 28,
+      "A": 6,
+      "A+D-err": 6
+     },
+     "debit_card_specializing": {
+      "n": 11,
+      "A": 4,
+      "A+D-err": 4
+     },
+     "european_football_2": {
+      "n": 28,
+      "A": 17,
+      "A+D-err": 17
+     },
+     "financial": {
+      "n": 41,
+      "A": 17,
+      "A+D-err": 19
+     },
+     "formula_1": {
+      "n": 50,
+      "A": 33,
+      "A+D-err": 34
+     },
+     "student_club": {
+      "n": 33,
+      "A": 20,
+      "A+D-err": 20
+     },
+     "superhero": {
+      "n": 45,
+      "A": 28,
+      "A+D-err": 28
+     },
+     "thrombosis_prediction": {
+      "n": 79,
+      "A": 46,
+      "A+D-err": 48
+     },
+     "toxicology": {
+      "n": 29,
+      "A": 17,
+      "A+D-err": 17
+     }
+    },
+    "difficulty": {
+     "challenging": {
+      "n": 415,
+      "A": 227,
+      "A+D-err": 233
+     },
+     "moderate": {
+      "n": 28,
+      "A": 13,
+      "A+D-err": 13
+     },
+     "simple": {
+      "n": 7,
+      "A": 4,
+      "A+D-err": 4
+     }
+    }
+   }
+  }
+ ],
+ "summary": {
+  "A": {
+   "values": [
+    239,
+    236,
+    244
+   ],
+   "mean": 239.67,
+   "min": 236,
+   "max": 244
+  },
+  "A+D-err": {
+   "values": [
+    247,
+    241,
+    250
+   ],
+   "mean": 246,
+   "min": 241,
+   "max": 250
+  },
+  "gain": [
+   8,
+   5,
+   6
+  ]
+ }
+}

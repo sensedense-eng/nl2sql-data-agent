@@ -142,7 +142,10 @@ def summarize(results: list[GoldenResult]) -> dict[str, Any]:
 
 
 def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = False,
-               only: set[str] | None = None, config_name: str = "stage1") -> GoldenRun:
+               only: set[str] | None = None, config_name: str = "stage1", repair_on_error: bool = False,
+               repair_on_empty: bool = False, extra_config: dict[str, Any] | None = None) -> GoldenRun:
+    """extra_config: run settings recorded in eval_run.config (LLM client, budget, ...).
+    With self-repair on, eval_item.detail records each repair (agent.repair) and the per-item usage."""
     items, sha = load_items(include_unsigned=include_unsigned)
     if only:
         items = [it for it in items if it["id"] in only]
@@ -151,8 +154,9 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
     eval_run_id = uuid.uuid4()
     commit, dirty = _git()
     pipeline = Pipeline(settings, load_catalog(settings, "hq"), llm=llm, source="eval",
-                        recorder=TraceRecorder(settings))
-    config = {**pipeline.config_snapshot(), "include_unsigned": include_unsigned}
+                        recorder=TraceRecorder(settings), repair_on_error=repair_on_error,
+                        repair_on_empty=repair_on_empty)
+    config = {**pipeline.config_snapshot(), "include_unsigned": include_unsigned, **(extra_config or {})}
     with _meta(settings) as conn:
         conn.execute(
             """INSERT INTO meta.eval_run (eval_run_id, kind, dataset, dataset_sha256, subset_spec, config_name, config,
@@ -183,21 +187,37 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
     metric = summarize(results)
     usage = {"prompt_tokens": sum(r.result.prompt_tokens or 0 for r in results),
              "completion_tokens": sum(r.result.completion_tokens or 0 for r in results)}
+    if hasattr(llm, "usage"):     # BudgetedLLM: calls, thinking, cache and cost
+        usage = {**usage, **llm.usage.as_dict()}
+    repair = repair_on_error or repair_on_empty
     with _meta(settings) as conn, conn.cursor() as cur:
         cur.executemany(
             """INSERT INTO meta.eval_item (eval_run_id, item_id, db_id, category, question, gold_sql, pred_sql,
-                   gold_status, pred_status, correct, truncated, blocked_by, rule_id, attempts, latency_ms,
-                   tokens, run_id)
-               VALUES (%s, %s, 'olist', %s, %s, %s, %s, 'ok', %s, %s, %s, %s, %s, 1, %s, %s, %s)""",
+                   gold_status, pred_status, correct, truncated, blocked_by, rule_id, attempts,
+                   repairs_invalidated, latency_ms, tokens, run_id, detail)
+               VALUES (%s, %s, 'olist', %s, %s, %s, %s, 'ok', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             [(eval_run_id, g.item["id"], "trap" if g.item.get("trap") else "standard", g.item["question"],
               g.item["gold_sql"], g.result.executed_sql or g.result.generated_sql, g.result.status, g.match.ex_set,
               g.result.limit_reached, "ast" if g.result.status == "rejected" else None, g.result.error_code,
-              g.latency_ms, (g.result.prompt_tokens or 0) + (g.result.completion_tokens or 0),
-              None if g.result.trace_error else g.result.run_id)
+              g.result.attempts, g.result.repairs_invalidated, g.latency_ms,
+              (g.result.prompt_tokens or 0) + (g.result.completion_tokens or 0) + (g.result.reasoning_tokens or 0),
+              None if g.result.trace_error else g.result.run_id, Jsonb(_detail(g, repair)))
              for g in results])
         cur.execute("UPDATE meta.eval_run SET n_correct = %s, metric = %s, usage = %s WHERE eval_run_id = %s",
                     (metric["ex_set_correct"], Jsonb(metric), Jsonb(usage), eval_run_id))
     return GoldenRun(eval_run_id, results, metric)
+
+
+def _detail(g: GoldenResult, repair: bool) -> dict[str, Any]:
+    r = g.result
+    d: dict[str, Any] = {**g.match._asdict(), "gold_rows": g.gold_rows,
+                         "pred_rows": r.execution.row_count if r.execution and r.execution.ok else None,
+                         "llm": {"prompt_tokens": r.prompt_tokens, "output_tokens": r.completion_tokens,
+                                 "thoughts_tokens": r.reasoning_tokens, "cached_tokens": r.cached_tokens,
+                                 "cost_usd": r.cost_usd, "model": r.llm_model}}
+    if repair:
+        d["repair"] = r.repairs
+    return d
 
 
 def render(run: GoldenRun) -> None:

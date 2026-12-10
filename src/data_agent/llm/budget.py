@@ -32,6 +32,10 @@ class BudgetExceeded(RunPaused):
     pass
 
 
+class PeakHours(RunPaused):
+    """--offpeak-only and the next call would start in (or right before) a peak-price window."""
+
+
 @dataclass(frozen=True)
 class Price:
     """USD per 1M tokens. With `offpeak`, the main rates are the peak rates and apply on weekdays
@@ -135,11 +139,23 @@ class BudgetedLLM:
     max_calls: int
     usage: Usage = field(default_factory=Usage)
     clock: Any = field(default=lambda: dt.datetime.now(dt.timezone.utc), repr=False)
+    # pause before a call that starts in a peak window, or within offpeak_margin of one (S2-21)
+    offpeak_only: bool = False
+    offpeak_margin: dt.timedelta = dt.timedelta(minutes=2)
+
+    def __post_init__(self) -> None:
+        if self.offpeak_only and self.price.offpeak is None:
+            raise ValueError("offpeak_only: this model's price has no off-peak rate")
 
     def __getattr__(self, name: str) -> Any:     # provider / model / thinking / temperature for config
         return getattr(self.inner, name)
 
     def check(self) -> None:
+        if self.offpeak_only:
+            now = self.clock()
+            if self.price.is_peak(now) or self.price.is_peak(now + self.offpeak_margin):
+                raise PeakHours(f"peak-hour window at {now:%Y-%m-%d %H:%M} UTC (or within "
+                                f"{self.offpeak_margin}); --offpeak-only: resume in off-peak hours")
         if self.usage.calls >= self.max_calls:
             raise BudgetExceeded(f"call limit reached ({self.usage.calls} of {self.max_calls})")
         if self.usage.cost_usd + self.usage.max_call_usd > self.budget_usd:

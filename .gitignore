@@ -13,6 +13,7 @@ __pycache__/
 # data (licensed separately, never committed)
 data/raw/
 data/bird/
+data/values/
 
 # local outputs
 eval/reports/*.local.*

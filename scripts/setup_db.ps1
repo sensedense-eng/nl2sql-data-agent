@@ -6,11 +6,13 @@
 # Usage (from the project root):
 #   powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1 -Port 5433
+#   powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1 -InjOnly   # only rebuild olist_inj
 
 param(
     [string]$PgHost = "localhost",
     [int]$Port = 5432,
-    [string]$SuperUser = "postgres"
+    [string]$SuperUser = "postgres",
+    [switch]$InjOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +27,9 @@ $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 $code = 1
 try {
     $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    & $python $setup --host $PgHost --port $Port --superuser $SuperUser
+    $extra = @()
+    if ($InjOnly) { $extra += "--inj-only" }
+    & $python $setup --host $PgHost --port $Port --superuser $SuperUser @extra
     $code = $LASTEXITCODE
 }
 finally {

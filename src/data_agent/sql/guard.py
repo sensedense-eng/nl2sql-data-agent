@@ -61,6 +61,16 @@ ALLOWED_FUNC_CLASSES = {
     # stage 2 (decision S2-15): chr() for line breaks in text, string_to_array() as the non-recursive
     # way to split comma-separated text
     "Chr", "StringToArray",
+    # stage 3 (decision S3-8): POSIX regex match operators. sqlglot 30.38 parses a ~ b as RegexpLike
+    # (already allowed above), a ~* b as RegexpILike, and !~ / !~* as Not(...) around them; the executed SQL
+    # is regenerated from the tree, so it is always the operator form. No other regex function is opened.
+    "RegexpILike",
+    # stage 3 (decision S3-9): classes that names on ALLOWED_ANON_FUNCS parse to in sqlglot 30.38. Without
+    # them the name allowlist never applied (translate -> Translate, array_length/cardinality -> ArraySize,
+    # cbrt -> Cbrt, date_bin -> DateBin, justify_interval -> JustifyInterval, make_date -> DateFromParts,
+    # trunc -> Trunc, width_bucket -> WidthBucket). tests/unit/test_guard_allowlist.py keeps the two lists
+    # consistent.
+    "Translate", "ArraySize", "Cbrt", "DateBin", "JustifyInterval", "DateFromParts", "Trunc", "WidthBucket",
 }
 # G08: functions sqlglot does not recognise (exp.Anonymous), allowlisted by lower-case name.
 ALLOWED_ANON_FUNCS = {
@@ -69,7 +79,11 @@ ALLOWED_ANON_FUNCS = {
     "rtrim", "translate", "char_length", "regexp_replace", "width_bucket", "trunc", "cbrt",
     "div", "isfinite", "date_bin", "array_length", "cardinality",
     "chr", "string_to_array",   # in case a sqlglot version parses them as anonymous (S2-15)
+    "regexp_split_to_table",    # S3-8: splits text into rows; bounded by its input (regexp_matches stays out)
 }
+# G07: set-returning functions allowed as a FROM item (decision S3-9). Unqualified name only; the call's
+# arguments are still checked by G07 (tables in subqueries) and G08 (functions) like any other expression.
+ALLOWED_FROM_FUNCS = {"regexp_split_to_table"}
 # G08: COLLATE is allowed only with these collation names (decision S2-15). Quoted names are exact,
 # unquoted ones fold to lower case as in PostgreSQL, so `COLLATE C` (= "c") is refused. Any other name,
 # a schema-qualified name or a string literal is a SECURITY rejection.
@@ -183,6 +197,9 @@ def check(sql: str, policy: GuardPolicy) -> GuardResult:
     cte_refs = _cte_references(root)
     for i, t in enumerate(root.find_all(exp.Table)):
         if not isinstance(t.this, exp.Identifier):
+            if (isinstance(t.this, exp.Anonymous) and str(t.this.name).lower() in ALLOWED_FROM_FUNCS
+                    and not t.args.get("db") and not t.args.get("catalog")):
+                continue  # S3-9: allowed table function; its arguments are checked below
             return GuardResult.reject("G07", SECURITY, "table functions in FROM are not allowed")
         name = _ident_name(t.this)
         schema = _ident_name(t.args.get("db")) if t.args.get("db") else ""

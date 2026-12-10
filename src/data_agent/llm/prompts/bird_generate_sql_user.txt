@@ -3,7 +3,7 @@ Tables:
 $schema
 SCHEMA>>>
 
-${evidence_block}Question:
+${hints_block}${evidence_block}Question:
 <<<QUESTION
 $question
 QUESTION>>>

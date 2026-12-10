@@ -1,6 +1,6 @@
 """Command line entry point.
 
-    python -m data_agent ask "问题" --role sp [--show-sql] [--json]
+    python -m data_agent ask "问题" --role sp [--show-sql] [--present] [--json]
     python -m data_agent run-sql "SELECT ..." --role sp [--json]
 
 Exit codes: 0 ok/empty, 1 could not answer (cannot_answer, error, timeout, llm_error),
@@ -29,6 +29,7 @@ def _parser() -> argparse.ArgumentParser:
         sp.add_argument("--json", action="store_true", help="输出完整 JSON 结果")
         if name == "ask":
             sp.add_argument("--show-sql", action="store_true")
+            sp.add_argument("--present", action="store_true", help="图表选择和文字结论（结论再调用一次 LLM）")
             sp.add_argument("--llm", default="env", help=argparse.SUPPRESS)  # env (LLM_PROVIDER) | test only: fake:<yaml>
         sp.add_argument("--no-trace", action="store_true", help=argparse.SUPPRESS)
     return p
@@ -55,6 +56,7 @@ def result_to_dict(r: Any) -> dict[str, Any]:
         "limit_reached": r.limit_reached,
         "llm_provider": r.llm_provider, "llm_model": r.llm_model, "prompt_tokens": r.prompt_tokens, "completion_tokens": r.completion_tokens,
         "trace_error": r.trace_error,
+        "presentation": r.presentation.as_dict() if getattr(r, "presentation", None) else None,
     })
 
 
@@ -90,6 +92,12 @@ def _print_human(r: Any, settings: Settings, show_sql: bool) -> None:
         shown = min(ex.row_count, settings.display_rows)
         note = "（已达到系统 LIMIT 上限，结果可能被截断）" if (ex.truncated or r.limit_reached) else ""
         out.print(f"共 {ex.row_count} 行，显示 {shown} 行{note}", highlight=False)
+    p = getattr(r, "presentation", None)
+    if p is not None:
+        chart = p.chart.kind + (f"（x={p.chart.x}，y={', '.join(p.chart.y)}）" if p.chart.x else "")
+        out.print(f"图表：{chart}", highlight=False)
+        src = "LLM，已通过数字校验" if p.source == "llm" else f"模板（{p.fallback_reason}）"
+        out.print(f"结论（{src}）：{p.conclusion}", highlight=False)
     if r.trace_error:
         err.print(f"[yellow]警告：trace 写入失败[/yellow]：{r.trace_error}", highlight=False)
 
@@ -105,7 +113,11 @@ def main(argv: list[str] | None = None) -> int:
         llm = _llm(args.llm, settings) if args.command == "ask" else None
         catalog = load_catalog(settings, args.role)
         recorder = None if args.no_trace else TraceRecorder(settings)
-        with Pipeline(settings, catalog, llm=llm, recorder=recorder, source="cli") as p:
+        presenter = None
+        if getattr(args, "present", False):
+            from data_agent.present.conclude import Presenter
+            presenter = Presenter(llm)
+        with Pipeline(settings, catalog, llm=llm, recorder=recorder, source="cli", presenter=presenter) as p:
             r = p.ask(args.question, args.role) if args.command == "ask" else p.run_sql(args.sql, args.role)
     except ConfigError as e:
         print(f"配置错误: {e}", file=sys.stderr)
