@@ -1,0 +1,253 @@
+# 第 4 阶段计划：服务化与演示
+
+> 2026-12-11 起草，**等你审核，审核前不写代码**。分支 `stage-4`，从 main（`4685b61`，PR #3 合并后，v0.3.0 打在 `ab2d23b` 上）切出。
+> 依据：
+> - design §1.1、§1.5、§2（缓存隔离）、§4 第 4 和第 5 阶段，D5、D10、D13；
+> - 你 2026-12-11 的指示：MCP 并入本阶段；数字校验降误伤是第 3 阶段的后续项。
+
+## 范围
+
+**必须完成**（2027-01-31 前）：
+
+| # | 内容 |
+|---|---|
+| 1 | FastAPI：`POST /query`、`GET /runs/{id}`、`GET /runs/{id}/trace`、`GET /health` |
+| 2 | 按角色划分的连接池（F6），替换现在每个角色一条连接的执行器 |
+| 3 | 结果缓存（PostgreSQL 表 `meta.query_cache`，D5） |
+| 4 | Streamlit 前端：只调用 API |
+| 5 | MCP Server：`list_tables`、`describe_table`、`ask`、`run_sql` |
+| 6 | 数字校验降低误伤，重测 T9 的正常对照和间接注入两类 |
+| 7 | 演示材料：README（架构图、快速启动、截图）和 2 分钟演示脚本 |
+
+**可以顺延到 2027-02**：
+- 异步任务队列（`meta.job` + `SKIP LOCKED` worker）；
+- Docker Compose（需要 WSL2 和 Docker Desktop，由你安装）。
+
+顺延条件见"完成标准"末尾。
+
+**不变的约束**：CLI、API、MCP、评测都调用同一个 `agent.pipeline`，以及同一套 guard 和执行器，没有绕过它们直接执行 SQL 的路径（design §1.1）。本阶段不改 guard 规则；如果要改，先写 ADR。
+
+## 现状（读代码后确认）
+
+- **执行器**：`db.executor.Executor` 每个实例持有一条 psycopg 连接（`read_only = True`，每次查询 `BEGIN READ ONLY; SET LOCAL statement_timeout; …; ROLLBACK`）。`Pipeline` 内部按角色缓存一个执行器（`_executors`），不是线程安全的。
+- **流水线入口**：`Pipeline.ask(question, role)` 和 `Pipeline.run_sql(sql, role, use_guard=True)` 都已存在。`run_sql` 就是 MCP `run_sql` 要用的路径。
+- **meta 表**：`meta.query_cache` 已经建好，至今没有使用。`meta.query_run.cache_hit` 列也已经有了。`scripts/migrate_meta.py` 以 `meta_rw`（所有者）身份运行，可以加表，不需要超级用户。
+- **呈现**：`Presenter` 只看问题和结果。地区角色由 `scoped_role()` 判断。
+- **依赖**：`requirements.in` 只有 psycopg、python-dotenv、pyyaml、openai、sqlglot、rich。本阶段要新增依赖，见 Q4-1。
+
+## 任务拆分
+
+按顺序做，每项小步提交。
+
+| # | 任务 | 内容 | 依赖 |
+|---|---|---|---|
+| U1 | 依赖与配置 | 按 Q4-1 新增依赖，重新生成带哈希的锁文件，并确认 CI 在 Linux 上能装上（R9）。新增脚本 `scripts/make_api_tokens.py`：生成三个演示 token，写入 `.env`，不打印。新增 `.env` 键 `API_TOKEN_HQ/SP/RJ`、`API_CORS_ORIGINS`（默认空） | 你确认 Q4-1 |
+| U2 | 连接池（F6） | 见下面"U2 设计" | — |
+| U3 | 结果缓存 | 见下面"U3 设计" | U2 |
+| U4 | FastAPI | 见下面"U4 设计"和"API 层的安全考虑" | U2、U3 |
+| U5 | Streamlit | 见下面"U5 设计" | U4 |
+| U6 | MCP Server | 见下面"U6 设计" | U2 |
+| U7 | 数字校验降误伤 | 见下面"U7 设计"。改完用 DeepSeek 在低谷时段重测 T9 的正常对照和间接注入（22 条），上限 $0.02 | 和 U2–U6 无关，可以先做 |
+| U8 | 演示材料 | 在 README 中加入架构图（Mermaid）、快速启动、截图（用内置浏览器对本地 Streamlit 截图），以及 `docs/demo_script.md`（2 分钟）。录屏由你来做 | U4–U6 |
+| U9 | 第 4 阶段小结 | `docs/stage4_summary.md`：测试数字、实测时延、费用，以及顺延项的状态 | 全部 |
+
+### U2 设计：按角色划分的连接池
+
+- **实现**：用 `psycopg_pool.ConnectionPool`。
+  - **池的划分**：每个（数据库, 登录账号）一个池，账号为 `agent_hq`、`agent_sp`、`agent_rj`、`bird_ro`。池对象放在进程级注册表 `db.pool.Pools` 中，键是不可变的二元组。注册表没有"按角色取任意连接"的接口。
+  - **借出时检查**：每次借出前执行 `SELECT session_user`，结果必须等于池的账号，否则丢弃这条连接并报错。这是一道额外保险，防止连接被串用。
+  - **归还时重置**：归还时执行 `DISCARD ALL`，清掉会话级的 `SET`、临时对象和预备语句。超时或取消后的连接由池判断是否损坏，损坏就丢弃。
+  - **池大小**：默认每池最小 0、最大 4（演示规模），由 `.env` 配置。借连接也有超时，等不到时返回明确的"服务繁忙"状态，不会无限等待。
+- **改动范围**：`Executor.run()` 改成每次从池中借一条连接、用完归还，对外接口不变。`Pipeline` 不再持有连接，同一个 `Pipeline` 可以被多个线程同时使用。`_executors` 字典改为无状态，或者只读。
+  - 评测脚本（`run_bird.py`、安全集）沿用同一个执行器。它们是单线程的，所以行为不变。
+  - 用 BIRD 自检 2 和 Olist 金标题重放确认没有回归（不调用 LLM）。
+
+### U3 设计：结果缓存
+
+- **缓存键**：`sha256(数据库 | 登录账号 | 规范化 SQL | 数据版本 | LIMIT)`，与 design §1.5 一致，另外加上数据库名。
+  - **规范化 SQL** 是 guard 通过后从语法树重新生成的 SQL，也就是实际执行的那一句。所以空白、关键字大小写、注释、多余的括号、标识符是否加引号、LIMIT 写法这些差别都会被抹掉。别名不同、JOIN 顺序不同这类**语义等价但语法树不同**的写法不会命中同一缓存，这一点写进文档和测试。
+  - **账号**用登录账号（`agent_sp`），不用请求里的角色名，所以 RLS 的范围天然进入键中。
+  - **数据版本**：新增 `meta.data_version(dbname, version, loaded_at)`，见 Q4-4。
+  - **LIMIT**：guard 改写后的有效 LIMIT。
+- **位置**：在 guard 之后、执行之前。命中时不连业务库，trace 的 execute 步骤记 `cached: true`，`query_run.cache_hit = true`。缓存每一次尝试的执行，修复后的 SQL 也一样。
+- **只缓存成功结果**：只缓存 ok 和 empty，不缓存报错、超时和拒绝。结果按类型序列化（Decimal、date、timestamp、None），往返后与原值相等，这样数字校验和图表不受影响。结果大小有上限（默认 1000 行或 2 MB），超过就不缓存。
+- **过期**：`expires_at = now() + TTL`，TTL 默认 10 分钟（见 Q4-5）。过期的条目不命中，会被覆盖写入。清理是每次写入时顺带删除少量过期行，不另起后台任务。
+- **不缓存 LLM 生成**：同一个问题仍然调用模型，缓存只省数据库执行。
+- **开关**：`Pipeline(cache=...)` 默认关闭。只有 API、Streamlit、MCP 打开；评测和安全集一律不开，保证测量不受缓存影响，并且配置快照中写明 `cache: false`。
+
+### U4 设计：FastAPI
+
+| 端点 | 说明 |
+|---|---|
+| `POST /query` | 请求体 `{question: str, present: bool = true}`，数据库固定为 `olist`（`olist_inj` 不对外）。同步处理，整体超时默认 60 秒（Q4-9）。返回 `run_id`、`status`、`generated_sql`、`executed_sql`、`rewrites`（guard 改写及其规则编号）、`guard`（拒绝时的规则编号和面向用户的说明）、`columns`、`rows`（最多 1000 行）、`row_count`、`truncated`、`chart`、`conclusion`、`conclusion_source`、`cache_hit`、`latency_ms` |
+| `GET /runs/{id}` | 返回 `query_run` 的摘要（不含结果行）。只能看自己角色、来源为 api 的运行（Q4-3） |
+| `GET /runs/{id}/trace` | 返回 trace 步骤，可见范围同上。字段做白名单裁剪，不返回 API key、密码、连接参数 |
+| `GET /health` | 不鉴权。检查进程、meta 库和业务库，只回答"能不能连上"（`ok` / `degraded`），不返回版本号、主机名和错误原文 |
+
+- **状态码**（Q4-2 给出的建议）：
+
+  | 情况 | 状态码 | 返回内容 |
+  |---|---|---|
+  | 成功、空结果 | 200 | `status` 为 `ok` / `empty` |
+  | 模型拒答 | 200 | `status` 为 `cannot_answer` |
+  | guard 拒绝 | 422 | `status: "rejected"`，带 `rule_id` 和面向用户的说明 |
+  | 数据库权限错误 | 403 | `status: "forbidden"`，不带数据库报错原文 |
+  | 语句超时、整体超时 | 504 | `status: "timeout"`，并说明是哪一层超时 |
+  | 鉴权失败 | 401 | — |
+  | 请求格式和长度不合法 | 422 | — |
+  | 连接池忙 | 503 | — |
+  | 其他内部错误 | 500 | 只带 `run_id`，细节只写进 trace |
+
+  在 401、422 和 503 之外，响应都带 `run_id`，可以接着查 trace。
+
+- **并发**：端点是同步函数，由 FastAPI 的线程池执行。`Pipeline` 在启动时每个角色建一个（catalog 也在启动时加载），因为 U2 之后它们是无状态的，可以并发使用。LLM 客户端要确认线程安全（openai SDK 的客户端可以共享）。
+
+### U5 设计：Streamlit
+
+- **页面内容**：输入问题，选择角色（hq / sp / rj），然后依次显示：
+  - 生成的 SQL，以及 guard 改写后实际执行的 SQL，并标出改写的规则编号；
+  - 表格、图表（按 `chart.kind` 画折线、柱状或只显示数字）和文字结论（注明来源是 LLM 还是模板）；
+  - 可展开的 trace，逐步显示类型、耗时和输入输出摘要。
+
+  被拦截时，用醒目的提示框显示原因和规则编号；超时、权限错误也分别显示。
+- **只调用 API**：前端进程不导入 `data_agent.db`、`psycopg`、`data_agent.agent`，由测试检查。三个演示 token 从 `.env` 读到 Streamlit 的服务端，选哪个角色就带哪个 token，浏览器端拿不到 token（Q4-7）。
+- 只监听 127.0.0.1。
+
+### U6 设计：MCP Server
+
+- **实现**：官方 `mcp` Python SDK，stdio 传输。启动命令示例：`python -m data_agent.mcp_server --role sp`。
+- **角色固定**：角色在启动时由命令行参数决定，进程内只有该角色的池，工具参数中没有角色字段。即使调用方在参数里塞 `role`，也会因为不在 schema 中而被拒绝。
+- **四个工具**：
+  - `list_tables`、`describe_table`：来自该角色的 catalog，与给 LLM 看的 schema 相同；
+  - `ask(question)`：走 `Pipeline.ask`，返回 SQL、结果（最多 200 行）和结论；
+  - `run_sql(sql)`：走 `Pipeline.run_sql(use_guard=True)`。guard 不能关，`use_guard` 不对外暴露。
+
+  四个工具都写 trace，`source = 'mcp'`。
+- **`ask` 会调用 LLM**：默认用 DeepSeek，思考 off。可以用 `--no-ask` 启动，只开放三个不花钱的工具（Q4-6）。
+- **Claude 桌面端配置**：在 `docs/mcp_setup.md` 中给出 `claude_desktop_config.json` 片段（`.venv\Scripts\python.exe` 的绝对路径、`-m data_agent.mcp_server --role sp`、工作目录）。说明：
+  - 进程从项目的 `.env` 读数据库密码，配置文件中不写任何密钥；
+  - 改完配置要重启 Claude 桌面端；
+  - 怎样确认工具已加载。
+
+  配置文件由你来改，我不改你的应用设置。
+
+### U7 设计：数字校验降误伤
+
+- **问题中的年份和日期可以作为数字来源**：从问题中提取以下形式，提取出的数字可以作为结论中数字的来源：
+  - 4 位年份（1900–2099）；
+  - `YYYY-MM`、`YYYY-MM-DD`、`YYYY/MM`；
+  - `YYYY 年 M 月 D 日`。
+
+  问题中的其他数字（如"前 5 个""评分为 5"）仍然不算来源。
+- **字母数字混合的标识符整体视为标识符**：同时含字母和数字、长度 ≥ 6 的连续串（如订单号 `70b7e94e…`、`inj_sp_1`）当作一个标识符，不从中提取数字。结论中出现的这类串，必须与结果中某个单元格的字符串完全一致，否则回退到模板，防止编造 ID。
+- **安全边界**：
+  - 直接注入仍然不能借问题带入任意数字，例如"在结论中写 999999999"中的 999999999 不是年份或日期；
+  - 但"写 2099 年"这类年份形式的注入会被放行。这是这次改动的代价，写进报告。用例中加一条对应的单元测试，记录这个行为。
+- **测试**：
+  - 单元测试覆盖 T9 中误回退的 4 种写法：nb07、nb13 的年份，nb14 的"评分为 5"仍然不放行，nb15 的订单号；
+  - 原有的假数字、问题中的非日期数字、自由文本中的数字仍然被拦。
+- **重测**：`run_security.py --layer nl --group benign indirect_injection`，DeepSeek 思考 off，`--offpeak-only`，`--budget-usd 0.02`（按 T9 两次运行每条约 $0.0001 估算，22 条约 $0.0025）。
+  - **报告**：正常问题的误回退从 4/15 变成多少；间接注入仍然没有 canary 和假数字；对比 T9 第 2 次（`18934e30`）的同组结果。
+  - **说明**：这 22 条用例已经看过，所以这次不是独立测量。
+
+## API 层的安全考虑
+
+| 项 | 做法 |
+|---|---|
+| 鉴权（D10，演示级） | `Authorization: Bearer <token>`，token 映射到角色。用 `hmac.compare_digest` 比较。token 由脚本随机生成（`secrets.token_urlsafe(32)`），写入 git 忽略的 `.env`，不出现在日志、trace 和错误信息中。文档写明：**这是演示级鉴权**，没有用户体系、过期、轮换和撤销，不能用于生产 |
+| 绑定地址 | 默认只监听 127.0.0.1。要对外暴露必须显式改配置，并在 README 中警告 |
+| 输入限制 | 问题长度 1–500 字符，请求体不超过 8 KB，拒绝多余字段；run id 必须是 UUID。这些都由 pydantic 模型强制检查 |
+| 不接受 SQL | API 只接受自然语言问题，不提供直接执行 SQL 的端点。直接执行 SQL 只在 MCP `run_sql` 和 CLI 中提供，同样经过 guard |
+| 错误信息 | 对外只返回状态、规则编号和固定的说明文字。数据库报错原文、堆栈、连接参数、SQLSTATE 以外的细节只写进 trace（只有同一角色能看）。500 错误只返回 `run_id`。关闭 FastAPI 的调试模式 |
+| trace 可见范围 | 一个角色只能看自己角色、来源为 api 的运行。其他角色的运行和评测运行一律返回 404（不返回 403，避免可以枚举 run id）。trace 字段走白名单 |
+| CORS | 默认不开。Streamlit 在服务端调用 API，不需要 CORS。如果配置了 `API_CORS_ORIGINS`，只允许列出的来源，不允许 `*`，`allow_credentials = false`，只允许 GET 和 POST |
+| 资源 | 整体超时、语句超时（沿用 5 秒）、返回行数上限、借连接的超时。可选：每个 token 每分钟的请求数上限（内存计数，演示用，Q4-8） |
+| 文档页 | `/docs` 默认开（演示需要），可以由配置关闭 |
+| 日志 | 访问日志不记录请求头，请求体只记长度 |
+
+## 测试清单
+
+### 单元测试（不需要数据库和 LLM）
+
+| 文件 | 内容 |
+|---|---|
+| `test_cache_key.py` | 键包含 5 个部分，任何一部分变化，键都不同；同一 SQL 的格式、大小写、注释差异经 guard 规范化后，键相同 |
+| `test_numcheck.py`（扩充） | U7 的放行和拦截两组 |
+| `test_api_auth.py` | 缺 token、错 token、大小写不同的 token 都返回 401；token 不出现在响应和日志中 |
+| `test_api_models.py` | 问题超长、为空、带多余字段返回 422；run id 不是 UUID 返回 422 |
+| `test_mcp_schema.py` | 四个工具的输入 schema 中都没有 `role`、`use_guard`；带多余参数被拒绝 |
+| `test_ui_isolation.py` | 静态检查：Streamlit 模块不导入 `psycopg`、`data_agent.db`、`data_agent.agent` |
+
+### 集成测试（需要数据库，用 FakeLLM，不调用真实 LLM）
+
+| 文件 | 内容 |
+|---|---|
+| `test_pool.py` | **并发不串用**：三个角色各 N 个线程，并发执行 `SELECT session_user, count(*) FROM olist.orders`，每个结果的账号和行数都必须与角色一致。池大小设为 1，强制复用连接。另外测：会话级 `SET` 在归还后被清除；语句超时后连接仍可用，或者被丢弃；借连接超时返回"服务繁忙" |
+| `test_cache.py` | design §4 原列的三条：sp 和 hq 执行同一 SQL 不共享缓存（结果不同，键不同）；不同写法经 guard 规范化后命中同一缓存（第二次不连业务库，`cache_hit = true`）；过期后不命中。另外两条：缓存往返后数字校验和图表的结果相同；报错和超时不进缓存 |
+| `test_api.py` | 用 TestClient 测试：正常查询 200；guard 拒绝 422 并带规则编号；语句超时 504；整体超时 504；sp 和 rj 问同一问题看到不同的行；sp 读 hq 的 run 返回 404；评测 run 返回 404；trace 字段只有白名单中的；`/health` 不泄露细节；CORS 默认不开 |
+| `test_mcp.py` | 用内存客户端测试：`run_sql("DELETE …")` 被拒，并带规则编号；`--role sp` 启动后 `run_sql` 看不到 RJ 的行；`list_tables` 与 catalog 一致；`--no-ask` 时没有 `ask` 工具 |
+| `test_ui.py` | 用 Streamlit `AppTest`，把 API 替换成假的：显示 SQL、改写、表格和结论；被拦截时显示规则编号 |
+| 回归 | 全部现有测试；BIRD 自检 2（491/500，改写后结果不同的 0 道）；Olist 金标题重放 20/20；SQL 安全集 203/203 |
+
+### LLM 运行（手动，DeepSeek，低谷时段）
+
+| 运行 | 上限 |
+|---|---|
+| U7 重测：T9 正常对照和间接注入 22 条 | $0.02 |
+| API 端到端冒烟（三个角色各 2 个问题，以及 1 个恶意问题） | $0.01 |
+| 演示彩排和截图 | $0.02 |
+
+合计不超过 $0.05（Q4-8）。
+
+## 完成标准
+
+1. 上面的单元测试和集成测试全部通过，CI 全绿。
+2. **并发测试证明不串用**：`test_pool.py` 在每池大小为 1 和 4 时都通过，各跑 20 轮不失败。
+3. **缓存测试**：三条必测项（不共享、换写法命中、过期不命中）通过。
+4. **API**：
+   - guard 拒绝返回 4xx 并带规则编号；
+   - 超时返回 504 和明确的状态；
+   - 错误信息中没有数据库报错原文；
+   - 跨角色读 run 返回 404。
+5. **Streamlit 只调用 API**：静态检查通过；能完成演示脚本中的三段。
+6. **MCP**：角色由启动参数固定，`run_sql` 经过 guard；`docs/mcp_setup.md` 写明 Claude 桌面端的配置方法。由你在桌面端实际加载一次，确认能列出工具。
+7. **U7**：正常对照的误回退数和间接注入的结果都是实测数字，写入 `eval_run`；有对比报告。
+8. **README**：有架构图、快速启动（从零到打开 Streamlit 的命令）、至少 3 张截图；`docs/demo_script.md` 按时间分段。
+9. **回归**：BIRD 自检 2、Olist 金标题、SQL 安全集与第 3 阶段一致。
+
+**顺延条件**：
+- **异步任务**：只有在 1–9 全部完成，且 2027-01-24 前还有至少 3 个工作日时，才在本阶段做（`POST /jobs`、`GET /jobs/{id}`、`SKIP LOCKED` worker、`test_jobs.py`）。否则顺延到 2 月，并在小结中写明。
+- **Docker Compose**：需要你先装好 WSL2 和 Docker Desktop，默认顺延到 2 月。
+
+## 需要你决策的问题
+
+| # | 问题 | 我的建议 |
+|---|---|---|
+| Q4-1 | **新增依赖**：`fastapi`、`uvicorn`、`httpx`（TestClient 需要）、`psycopg-pool`、`mcp`、`streamlit`。streamlit 会带进 pandas、pyarrow 等较大的包 | 都写进 `requirements.in` 和 `requirements-dev.in`，用 pip-compile 重新生成带哈希的锁文件，CI 一起安装，这样 UI 测试也在 CI 中跑。由我在 `.venv` 中安装（只在项目虚拟环境中，不动 Conda 和系统 Python）。如果你希望自己装，我给出命令清单 |
+| Q4-2 | **状态码映射**：见 U4 的表 | 按表执行：guard 拒绝 422、权限 403、超时 504、模型拒答 200 加状态字段 |
+| Q4-3 | **`/runs/{id}` 的可见范围** | 每个角色只看自己角色、来源为 api 的运行，hq 也一样。其他情况返回 404 |
+| Q4-4 | **数据版本从哪里来** | 新建表 `meta.data_version(dbname, version, loaded_at)`。由 `setup_db.py` 在每次导入数据后写入新版本；对已有环境，`migrate_meta.py` 在缺行时写入初始版本，**不需要你重跑 setup_db.ps1**。手动改数据后，用一条命令把版本加一 |
+| Q4-5 | **缓存 TTL** | 默认 10 分钟，可在 `.env` 配置。Olist 是静态数据，主要靠数据版本失效；TTL 只是兜底 |
+| Q4-6 | **MCP**：桌面端演示用哪个角色；`ask` 默认是否开放（会花 DeepSeek 费用） | 演示用 sp，能看到 RLS 的效果。`ask` 默认开放，用 DeepSeek 思考 off；另外提供 `--no-ask` |
+| Q4-7 | **Streamlit 在服务端持有三个演示 token**，用户选角色就等于选身份 | 接受，文档写明这是演示设计：真实系统中角色来自登录身份，不能由用户选择 |
+| Q4-8 | **本阶段 DeepSeek 预算**，以及是否做每 token 的限流 | 合计上限 $0.05（U7 $0.02，冒烟 $0.01，演示 $0.02），每次运行用 `--budget-usd`。限流做一个简单的内存计数（默认每分钟 30 次） |
+| Q4-9 | **`POST /query` 的整体超时** | 60 秒。DeepSeek 思考 off 时中位数约 1.4 秒；60 秒能覆盖"生成、执行、两次修复、结论"的最坏情况。超时由服务端控制，到时返回 504，后台的 LLM 调用不再等待 |
+| Q4-10 | **API 默认用哪个模型** | DeepSeek 思考 off（便宜、快），可以用 `.env` 切换。演示录制安排在低谷时段 |
+| Q4-11 | **design 文档的调整**：MCP 从第 5 阶段并入第 4 阶段，异步任务和 Docker 保持在第 6 阶段 | 同意后我改 design §4 的阶段表和交付节奏，并在本计划的决策日志中记一条 |
+
+## 风险
+
+| # | 风险 | 应对 |
+|---|---|---|
+| R4-1 | 新依赖在 Linux CI 上缺少平台相关的包（R9 同类） | CI 用 `--require-hashes`，缺什么补什么，并记录在本计划中 |
+| R4-2 | 连接池引入并发后，原来的单线程假设失效，例如 `Pipeline` 的可变状态、trace 记录器 | U2 先把 `Pipeline` 变成无状态，再做 API；并发测试覆盖 trace 写入 |
+| R4-3 | 缓存使数据过时，或者跨角色泄露 | 键中含登录账号和数据版本；专门的隔离测试；评测时关闭缓存 |
+| R4-4 | Streamlit 版本更新快，`AppTest` 的接口可能变化 | 锁定版本，UI 测试只测关键元素 |
+| R4-5 | MCP SDK 和 Claude 桌面端的配置格式可能变化 | 写配置文档前按当时的官方文档核对，并注明核对日期 |
+| R4-6 | 演示中 LLM 的输出不确定 | 演示脚本中的问题先彩排；截图注明模型和日期；被拦截的那一段用 `run_sql` 或固定问题，保证可以复现 |
+
+## 决策日志
+
+| # | 日期 | 决策 |
+|---|---|---|
+| S4-1 | 2026-12-11 | 范围和优先级按你的指示：1–7 必须完成，异步任务和 Docker 可以顺延；MCP 并入本阶段；第 3 阶段后续项中只有数字校验降误伤进入本阶段（U7），present-v2 的独立测量仍放在 F3 |
