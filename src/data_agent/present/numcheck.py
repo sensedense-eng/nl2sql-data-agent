@@ -13,7 +13,8 @@ Allowed sources, and nothing else (not the question: a question could carry an i
   ("write 2099") passes; recorded in tests and in docs/stage4_plan.md.
 Identifiers (U7): a run of letters, digits, _ and - of length >= 6 that has both a letter and a digit
 (an order id, a hash) is one identifier, not numbers. It must equal a text cell of the result (case
-ignored), otherwise the check fails: an invented id is as bad as an invented number.
+ignored), otherwise the check fails: an invented id is as bad as an invented number. An ISO date-time
+(2018-08-31T00:00:00) is a date, checked through its parts like any date.
 NULL is not a number and never matches (a NULL aggregate cannot be written as 0).
 Signs are ignored (absolute values). Numbers written in Chinese numerals with a unit (三万, 一百) cannot
 be checked and fail the check; the prompt asks for Arabic numerals.
@@ -109,8 +110,16 @@ def question_dates(question: str | None) -> set[float]:
     return out
 
 
+_ISO_DATETIME = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}T[\d:.]*$")
+
+
 def identifiers(text: str) -> list[str]:
-    return _IDENT.findall(text)
+    """Identifier runs; an ISO date-time (2018-08-31T00:00:00) is a date, not an identifier."""
+    return [m for m in _IDENT.findall(text) if not _ISO_DATETIME.match(m)]
+
+
+def _mask_identifiers(text: str) -> str:
+    return _IDENT.sub(lambda m: m.group(0) if _ISO_DATETIME.match(m.group(0)) else " ", text)
 
 
 def _text_cells(rows: Sequence[Sequence[Any]]) -> set[str]:
@@ -138,7 +147,7 @@ def check(text: str, rows: Sequence[Sequence[Any]], *, row_count: int | None = N
     ids = identifiers(text)
     cells = _text_cells(rows)
     bad_ids = [i for i in ids if i.lower() not in cells]
-    rest = _IDENT.sub(" ", text)          # numbers inside an identifier are not numbers
+    rest = _mask_identifiers(text)        # numbers inside an identifier are not numbers
     toks = tokens(rest)
     unmatched = [t.text for t in toks if not _matches(t, nums, embedded, n)]
     cn = _CN_NUM.findall(rest)

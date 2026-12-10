@@ -114,3 +114,10 @@ def test_no_numbers_passes():
 
 def test_sign_is_ignored():
     assert check("下降 5", [(-5,)]).ok
+
+
+def test_iso_datetime_is_a_date_not_an_identifier():
+    """U7 retest (980703a2, ni03): the T of an ISO date-time made it look like an identifier."""
+    r = check("最新一条在 2018-08-31T00:00:00，共 4 条", [(dt.datetime(2018, 8, 31), 4)])
+    assert r.ok and r.identifiers == []
+    assert not check("最新一条在 2019-01-02T00:00:00", [(dt.datetime(2018, 8, 31), 4)]).ok
