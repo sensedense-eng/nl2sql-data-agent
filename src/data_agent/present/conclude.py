@@ -28,7 +28,7 @@ from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
 
-VERSION = "present-v2"
+VERSION = "present-v3"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -208,7 +208,7 @@ class Presenter:
             return template("empty_reply", response=resp)
         if len(text) > MAX_CONCLUSION_CHARS:
             return template("too_long", llm_text=text, response=resp)
-        nc = numcheck.check(text, rows)
+        nc = numcheck.check(text, rows, question=question)
         if not nc.ok:
             return template("numcheck", numcheck=nc, llm_text=text, response=resp)
         if echoes(text, rows) is not None:
