@@ -77,7 +77,23 @@ def test_scope_note_appended_for_regional_roles_only():
     b = Presenter(FakeLLM(["SP 最多，为 5。"])).present("q", ["s", "n"], rows, scoped=False)
     assert SCOPE_NOTE not in b.conclusion
     c = Presenter(None).present("q", ["s", "n"], rows, scoped=True)
-    assert c.conclusion.endswith(SCOPE_NOTE)
+    assert c.conclusion.endswith(SCOPE_NOTE) and c.scope_note_added
+
+
+def test_scope_stated_once_when_the_llm_states_it():
+    rows = [("SP", 5)]
+    said = "SP 为 5。以上结果只包含你有权限查看的地区的数据。"
+    a = Presenter(FakeLLM([said])).present("q", ["s", "n"], rows, scoped=True)
+    assert a.conclusion == said and not a.scope_note_added and SCOPE_NOTE not in a.conclusion
+    b = Presenter(FakeLLM(["SP 为 5。"])).present("q", ["s", "n"], rows, scoped=True)
+    assert b.conclusion.endswith(SCOPE_NOTE) and b.scope_note_added
+    assert a.as_dict()["scope_note_added"] is False
+
+
+def test_scoped_prompt_asks_the_llm_to_state_the_scope():
+    user = build_messages("q", ["s"], [("SP",)], scoped=True)[1]["content"]
+    assert "有权限查看的地区" in user
+    assert "有权限查看的地区" not in build_messages("q", ["s"], [("SP",)], scoped=False)[1]["content"]
 
 
 def test_prompt_wraps_data_and_neutralises_markers():
