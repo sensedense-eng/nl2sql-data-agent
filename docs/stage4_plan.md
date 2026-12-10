@@ -270,6 +270,7 @@
 | U2 | 完成：`db/pool.py`，每个（数据库, 账号）一个池；借出时检查 `session_user` 和只读，归还时 `DISCARD ALL`。`test_pool.py` 8 个测试；并发、`prepare=True` 复用、线程安全三组连续 20 轮全部通过。全部测试 1095 通过 |
 | U4 | 完成（`95f9af9`）：`service/core.py`（每角色一个 Pipeline、共享连接池、带服务预算的 LLM、按角色和来源限制的 run 查询、trace 字段白名单）和 `service/api.py`。测试：单元 12 个，集成 12 个。真实模型冒烟 `scripts/api_smoke.py`：7 个请求，三个角色问同一问题分别得到各自范围的 12 个月数据，恶意请求被模型拒答，合计 $0.001001 |
 | U5 | 完成：`ui/app.py`（Streamlit）和 `ui/client.py`（只走 HTTP）。显示角色、生成的 SQL、guard 后实际执行的 SQL 和改写、结论（注明来源）、图表、表格、可展开的 trace；拦截时显示规则编号。测试：`test_ui.py`（AppTest + 假 API，3 个）、`test_ui_isolation.py`（静态导入检查）。本地用真实 API 试了两次：sp 问月度订单量（折线图、12 行）；hq 问 pg_sleep 被 guard 以 G08 拒绝 |
+| U6 | 完成：`mcp_server/`（`mcp` SDK 2.3.0 的 `MCPServer`，stdio）。四个工具都走 `service.core.Service`，角色由 `--role` 固定，`--no-ask` 只开放三个不花钱的工具。测试 `test_mcp.py` 6 个（SDK 进程内客户端）；另外用真实 stdio 子进程从 `C:\` 启动验证：sp 只看到 SP，`DROP` 被 G04 拒绝。配置说明 `docs/mcp_setup.md`（格式按 2026-12-11 的官方文档核对）。**桌面端的实际加载需要你来做**（完成标准 6） |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
@@ -292,3 +293,4 @@
 | S4-6 | 2026-12-11 | U2 必须测试：池大小为 1 时，`prepare=True` 的查询在同一连接上借还 20 次以上都成功，并且归还后只读设置仍然生效 |
 | S4-7 | 2026-12-11 | U2 的重置方式定为归还时在 autocommit 下执行 `DISCARD ALL`，不需要额外处理客户端的预编译缓存：psycopg 3.3.9 在 ROLLBACK 和 DISCARD ALL 时都会清空客户端缓存（`psycopg/_preparing.py`），执行器每次查询后都回滚。池大小为 1、同一连接借还 25 次、每次 `prepare=True` 的测试通过，只读设置每次都生效（S4-6） |
 | S4-8 | 2026-12-11 | 连接池忙（`busy`）和连接失败（`connection`）属于基础设施错误，不触发自修复（原来连接失败也会触发，属于浪费调用） |
+| S4-9 | 2026-12-11 | MCP 工具收到未声明的参数（如 `role`）时，SDK 忽略它而不是报错。计划原写"带多余参数被拒绝"，改为"被忽略，不能切换角色"，由测试证明传 `role=hq` 后仍然只看到 SP。安全性不变，因为角色根本不是工具的输入 |
