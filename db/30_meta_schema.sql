@@ -134,3 +134,18 @@ INSERT INTO meta.data_version (dbname, version) VALUES ('olist', 1), ('olist_inj
 ON CONFLICT (dbname) DO NOTHING;
 ALTER TABLE meta.query_cache ADD COLUMN IF NOT EXISTS dbname text;
 CREATE INDEX IF NOT EXISTS query_cache_expires_idx ON meta.query_cache (expires_at);
+
+-- stage 4 (async jobs): who may see a job, which queue, leases for crash recovery, cancellation, the result.
+-- Status: queued -> running -> done | failed | cancelled. A running job whose lease ran out is claimed again
+-- (attempts + 1) until max_attempts; then it fails with error 'worker_lost'.
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS role text;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS source text;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS queue text NOT NULL DEFAULT 'default';
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS attempts int NOT NULL DEFAULT 0;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS max_attempts int NOT NULL DEFAULT 3;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS locked_by text;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL DEFAULT false;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS http_status int;
+ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS result jsonb;
+CREATE INDEX IF NOT EXISTS job_lease_idx ON meta.job (lease_until) WHERE status = 'running';
