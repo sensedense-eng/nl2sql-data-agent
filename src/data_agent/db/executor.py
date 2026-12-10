@@ -9,6 +9,10 @@ error_class "multi_statement", security layer "protocol".
 A client-side timer also cancels the query if the server timeout somehow does not fire.
 The executor does not validate SQL: callers must pass guard output (the security runner's
 --no-guard mode is the only deliberate exception, to measure layers 2 and 3 alone).
+
+Two connection modes: one private connection (CLI, evaluation: single-threaded), or a pool from
+db.pool.Pools (stage 4 services): then run() borrows a connection for one query and returns it, the
+executor holds no connection, and one executor can serve several threads.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ from typing import Any
 
 import psycopg
 from psycopg import sql as pgsql
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from data_agent.config import Secret, Settings, resolve_role
 
@@ -78,7 +83,8 @@ def classify(exc: BaseException) -> tuple[str, str | None, str | None]:
 
 class Executor:
     def __init__(self, settings: Settings, account: str, password: Secret, *, dbname: str = "olist",
-                 search_path: str | None = None, max_rows: int | None = None, timeout_ms: int | None = None):
+                 search_path: str | None = None, max_rows: int | None = None, timeout_ms: int | None = None,
+                 pool: ConnectionPool | None = None):
         self._settings = settings
         self.account = account
         self._password = password
@@ -87,11 +93,19 @@ class Executor:
         self.max_rows = max_rows if max_rows is not None else settings.max_limit          # run() defaults
         self.timeout_ms = timeout_ms if timeout_ms is not None else settings.statement_timeout_ms
         self._conn: psycopg.Connection | None = None
+        self._pool = pool
 
     @classmethod
-    def for_role(cls, settings: Settings, role: str, *, dbname: str = "olist") -> "Executor":
+    def for_role(cls, settings: Settings, role: str, *, dbname: str = "olist",
+                 pools: Any | None = None) -> "Executor":
+        """pools: a db.pool.Pools registry (pooled mode), or None for one private connection."""
         account = resolve_role(role)   # refuses anything outside the app role mapping
-        return cls(settings, account, settings.password(account), dbname=dbname)
+        pool = pools.get(account, dbname) if pools is not None else None
+        return cls(settings, account, settings.password(account), dbname=dbname, pool=pool)
+
+    @property
+    def pooled(self) -> bool:
+        return self._pool is not None
 
     @classmethod
     def for_bird(cls, settings: Settings, *, max_rows: int, timeout_ms: int) -> "Executor":
@@ -127,12 +141,26 @@ class Executor:
         max_rows = max_rows if max_rows is not None else self.max_rows
         timeout_ms = timeout_ms if timeout_ms is not None else self.timeout_ms
         t0 = time.perf_counter()
+        if self._pool is not None:
+            try:
+                with self._pool.connection() as conn:
+                    return self._run_on(conn, query, max_rows, timeout_ms, t0)
+            except PoolTimeout as e:
+                return ExecResult(False, error_class="busy", error_message=_first_line(e), duration_ms=_ms(t0))
+            except psycopg.Error as e:   # could not connect, or the connection failed its check
+                cls, layer, state = classify(e)
+                return ExecResult(False, error_class=cls, error_layer=layer, sqlstate=state,
+                                  error_message=_first_line(e), duration_ms=_ms(t0))
         try:
             conn = self._connection()
         except psycopg.Error as e:
             cls, layer, state = classify(e)
             return ExecResult(False, error_class=cls, error_layer=layer, sqlstate=state,
                               error_message=_first_line(e), duration_ms=_ms(t0))
+        return self._run_on(conn, query, max_rows, timeout_ms, t0)
+
+    def _run_on(self, conn: psycopg.Connection, query: str, max_rows: int, timeout_ms: int,
+                t0: float) -> ExecResult:
         timer = threading.Timer((timeout_ms + 2000) / 1000, _cancel_quietly, args=(conn,))
         timer.start()
         try:
@@ -157,7 +185,9 @@ class Executor:
             try:
                 conn.rollback()   # always: nothing a query does can persist
             except psycopg.Error:
-                self.close()
+                if self._pool is None:
+                    self.close()
+                # pooled: the broken connection is discarded by the pool when it is returned
 
 
 def _cancel_quietly(conn: psycopg.Connection) -> None:

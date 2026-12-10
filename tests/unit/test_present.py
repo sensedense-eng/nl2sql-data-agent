@@ -170,3 +170,11 @@ def test_scoped_prompt_tells_model_not_to_say_whole_country():
     plain = build_messages("全国的总销售额是多少？", ["total"], [(5,)])[1]["content"]
     assert "只能查看部分地区" in scoped and "全国" in scoped.split("DATA>>>")[1]
     assert "只能查看部分地区" not in plain
+
+
+def test_question_year_reaches_numcheck():
+    """U7: the presenter passes the question to numcheck, so a year from the question is allowed."""
+    llm = FakeLLM(["2018 年 1 月的支付总额为 1115004.18。"])
+    p = Presenter(llm).present("2018 年 1 月的支付总额是多少？", ["total_payment"], [(Decimal("1115004.18"),)],
+                               scoped=False)
+    assert p.source == "llm" and p.fallback_reason is None

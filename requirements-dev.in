@@ -8,3 +8,9 @@ pyyaml
 openai
 sqlglot
 rich
+fastapi
+uvicorn
+httpx
+psycopg-pool
+streamlit
+mcp

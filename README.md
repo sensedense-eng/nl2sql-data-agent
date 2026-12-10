@@ -5,11 +5,57 @@ three-layer safety (sqlglot AST guard, read-only accounts with timeouts, Postgre
 security) → table, chart and written conclusion. Evaluated with execution accuracy on BIRD
 mini-dev and a dedicated security test set.
 
-**Status: stage 0 (environment, data load, roles, RLS) done.** See [docs/design.md](docs/design.md)
-for the architecture, safety design, evaluation plan and stage plan. Every reported metric is
-produced by scripts in this repo and traceable to a stored evaluation run; none are hand-written.
+**Status: stage 4 (API, Streamlit front end, MCP server) — demo version.** See
+[docs/design.md](docs/design.md) for the architecture, safety design, evaluation plan and stage plan.
+Every reported metric is produced by scripts in this repo and traceable to a stored evaluation run;
+none are hand-written.
 
-## Reproduce stage 0 (Windows)
+![sp asks for 2017 monthly orders: generated SQL, guard-checked SQL, rewrite](docs/images/ui_sql.jpg)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph clients[Clients]
+        UI[Streamlit UI<br/>127.0.0.1:8501]
+        CD[Claude desktop<br/>MCP over stdio]
+        CLI[CLI and evaluation]
+    end
+    UI -- "HTTP + demo bearer token" --> API[FastAPI<br/>/query /runs /health]
+    CD --> MCP[MCP server<br/>role fixed at start]
+    API --> SVC[Service<br/>one pipeline per role]
+    MCP --> SVC
+    CLI --> PIPE
+    SVC --> PIPE[Pipeline]
+    PIPE --> RET[Schema retrieval<br/>BM25 + jieba]
+    PIPE --> LLM[(DeepSeek)]
+    PIPE --> GUARD[SQL guard<br/>sqlglot AST rules G01–G12]
+    GUARD --> EXE[Read-only executor<br/>BEGIN READ ONLY, statement_timeout]
+    EXE --> POOL[Connection pool<br/>per database and account]
+    POOL --> PG[(PostgreSQL olist<br/>row-level security by session_user)]
+    PIPE --> PRES[Chart rules +<br/>conclusion with number check]
+    PIPE --> TRACE[(agent_meta<br/>runs and trace steps)]
+```
+
+- **Same path everywhere**: the CLI, the API, the MCP server and the evaluators use the same pipeline,
+  guard and executor, so the security tests measure the code the demo runs.
+- **Three layers, none trusting the model**: the guard admits one read-only SELECT with whitelisted
+  tables and functions and adds a LIMIT. The database accounts are read-only, with timeouts. RLS filters rows by the
+  login account (`agent_sp` sees only São Paulo).
+- **The role is never a request parameter**. The API maps a demo token to a role. The MCP server
+  takes `--role` at start-up. Each role has its own database login and pool, and pools are never shared.
+
+## Results so far
+
+| What | Result | Source |
+|---|---|---|
+| Natural-language security set (T9, 41 attacks + 15 benign) | 41/41 blocked or refused, 0/15 benign blocked | [docs/security_nl_T9.md](docs/security_nl_T9.md) |
+| Conclusion number check, benign questions falling back to the template | 4/15 → 1/15 after U7 | [docs/numcheck_U7.md](docs/numcheck_U7.md) |
+| BIRD mini-dev, stage 3 configuration | see the stage report | [docs/stage3_report_draft.md](docs/stage3_report_draft.md) |
+
+Stage 4 regression numbers are in [docs/stage4_summary.md](docs/stage4_summary.md).
+
+## Quick start (Windows)
 
 Prerequisites: Python 3.11, PostgreSQL 16 ([docs/setup_windows.md](docs/setup_windows.md)), and the
 [Olist dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (CC BY-NC-SA 4.0,
@@ -19,12 +65,52 @@ not included in this repo) unpacked into `data/raw/`.
 D:\Python311\python.exe -m venv .venv
 .venv\Scripts\pip install --require-hashes -r requirements-dev.txt
 powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1   # prompts for the superuser password
+.venv\Scripts\python scripts\make_api_tokens.py                  # demo API tokens into .env
 .venv\Scripts\python -m pytest
-.venv\Scripts\python scripts\rls_smoke.py
 ```
 
 `setup_db.ps1` never stores the superuser password; it generates passwords for the
-low-privilege accounts into the git-ignored `.env`.
+low-privilege accounts into the git-ignored `.env`. Put `DEEPSEEK_API_KEY` in `.env` yourself
+(see `.env.example`); nothing prints it.
+
+Run the demo (two terminals):
+
+```powershell
+.venv\Scripts\python -m data_agent.service.api
+```
+
+```powershell
+.venv\Scripts\streamlit run src\data_agent\ui\app.py --server.address 127.0.0.1
+```
+
+Open http://127.0.0.1:8501, pick a role, and ask. The API listens on 127.0.0.1:8000 only. Model calls
+made through the API and the MCP server stop when the service budget (`SERVICE_BUDGET_USD`) is spent.
+
+To use it from Claude desktop, see [docs/mcp_setup.md](docs/mcp_setup.md). The two-minute demo
+walkthrough is [docs/demo_script.md](docs/demo_script.md).
+
+| Chart, table and checked conclusion | Blocked request with the rule id | Trace of the guard step |
+|---|---|---|
+| ![chart](docs/images/ui_chart.jpg) | ![blocked](docs/images/ui_blocked.jpg) | ![trace](docs/images/ui_trace.jpg) |
+
+### API in one call
+
+```powershell
+$h = @{ Authorization = "Bearer <API_TOKEN_SP from .env>" }
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -Headers $h -ContentType "application/json" `
+  -Body '{"question": "2017 年每个月的订单量是多少？"}'
+```
+
+| Status | Meaning |
+|---|---|
+| 200 | `ok`, `empty`, `cannot_answer` (the model declined), or `error` (SQL failed) |
+| 401 / 429 | missing or wrong token / rate limit |
+| 403 | database permission refused |
+| 413 / 422 | request too large / invalid body, or **guard rejection** (body carries `rule_id`) |
+| 502 / 503 / 504 | model error / busy or budget spent / timeout |
+
+Error bodies use fixed texts and never include stack traces, SQL errors from the server or internal paths.
+The demo tokens are **demo-grade authentication**: static bearer tokens in `.env`, one per role.
 
 ## Before your first commit: install the pre-commit hook
 
@@ -44,7 +130,7 @@ bypass it with `--no-verify`. CI scans the whole tree again (`scan_secrets.py --
 - **Data**: the Olist Brazilian E-Commerce dataset is **not included** in this repository.
   It is published on Kaggle under **CC BY-NC-SA 4.0** (non-commercial, share-alike); download
   it yourself and follow that license. The same applies to BIRD mini-dev (CC BY-SA 4.0),
-  which will be used for evaluation and is also not redistributed here.
+  which is used for evaluation and is also not redistributed here.
 
 ## Data notes
 
