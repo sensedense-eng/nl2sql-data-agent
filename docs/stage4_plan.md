@@ -266,6 +266,8 @@
 
 | 项 | 状态 |
 |---|---|
+| U1 | 完成（`84ea2ad`）：新增 fastapi 0.166、uvicorn 0.56、httpx 0.29、psycopg-pool 3.3.4、streamlit 1.68、mcp 2.3.0，带哈希锁定。pip-compile 不保留 `pywin32` 的平台标记，由 `scripts/lock_markers.py` 补上（R4-1），Linux CI 的安装以 PR 上的 CI 为准。演示 token 已生成到 `.env` |
+| U2 | 完成：`db/pool.py`，每个（数据库, 账号）一个池；借出时检查 `session_user` 和只读，归还时 `DISCARD ALL`。`test_pool.py` 8 个测试；并发、`prepare=True` 复用、线程安全三组连续 20 轮全部通过。全部测试 1095 通过 |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
@@ -285,3 +287,5 @@
 | S4-4 | 2026-12-11 | Q4-1：依赖由我装进 `.venv`，重新生成带哈希的锁文件。Q4-2、Q4-3、Q4-6 到 Q4-11：按建议执行 |
 | S4-5 | 2026-12-11 | API、Streamlit、MCP 不用 `--offpeak-only`，只记录每次调用的费用，受本阶段总预算 $0.05 约束；`--offpeak-only` 只用于批量评测 |
 | S4-6 | 2026-12-11 | U2 必须测试：池大小为 1 时，`prepare=True` 的查询在同一连接上借还 20 次以上都成功，并且归还后只读设置仍然生效 |
+| S4-7 | 2026-12-11 | U2 的重置方式定为归还时在 autocommit 下执行 `DISCARD ALL`，不需要额外处理客户端的预编译缓存：psycopg 3.3.9 在 ROLLBACK 和 DISCARD ALL 时都会清空客户端缓存（`psycopg/_preparing.py`），执行器每次查询后都回滚。池大小为 1、同一连接借还 25 次、每次 `prepare=True` 的测试通过，只读设置每次都生效（S4-6） |
+| S4-8 | 2026-12-11 | 连接池忙（`busy`）和连接失败（`connection`）属于基础设施错误，不触发自修复（原来连接失败也会触发，属于浪费调用） |

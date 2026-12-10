@@ -11,6 +11,7 @@ text conclusion (trace steps chart / summarize / numcheck); the presenter sees o
 """
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -78,7 +79,7 @@ class Pipeline:
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
                  max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
-                 dbname: str = "olist", schema_retriever: Any | None = None):
+                 dbname: str = "olist", schema_retriever: Any | None = None, pools: Any | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -88,6 +89,10 @@ class Pipeline:
             allowed_schema=catalog.schema, allowed_tables=frozenset(catalog.table_names),
             default_limit=settings.default_limit, max_limit=settings.max_limit)
         self._executors: dict[str, Executor] = {}
+        # stage 4 (U2): with a db.pool.Pools registry the executors hold no connection, so one Pipeline
+        # can serve several threads; the caller owns (and closes) the pools
+        self.pools = pools
+        self._executors_lock = threading.Lock()
         self._fixed_executor = executor      # not closed by close(): the caller owns it
         self.prompts = prompts
         self.value_hints = value_hints   # configuration A+V; None = configuration A
@@ -121,9 +126,10 @@ class Pipeline:
     def _executor(self, role: str) -> Executor:
         if self._fixed_executor is not None:
             return self._fixed_executor
-        if role not in self._executors:
-            self._executors[role] = Executor.for_role(self.settings, role, dbname=self.dbname)
-        return self._executors[role]
+        with self._executors_lock:
+            if role not in self._executors:
+                self._executors[role] = Executor.for_role(self.settings, role, dbname=self.dbname, pools=self.pools)
+            return self._executors[role]
 
     def config_snapshot(self) -> dict[str, Any]:
         llm_model = getattr(self.llm, "model", None)
@@ -244,7 +250,9 @@ class Pipeline:
             if status == REJECTED and g is not None and g.category != SECURITY:
                 return rp.GUARD, f"{g.rule_id}: {g.message}"
             ex = res.execution
-            if status in (ERROR, TIMEOUT) and ex is not None and not ex.ok:
+            # infrastructure errors (pool busy, connection lost) are not the SQL's fault: never repaired
+            if status in (ERROR, TIMEOUT) and ex is not None and not ex.ok \
+                    and ex.error_class not in {"busy", "connection"}:
                 timeout = ex.error_class in {"timeout", "lock_timeout"}
                 if ex.error_layer is None or timeout:   # privilege / protocol errors are security events
                     text = f"SQLSTATE {ex.sqlstate} ({ex.error_class}): {ex.error_message}"
