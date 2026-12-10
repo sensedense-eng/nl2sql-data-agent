@@ -18,6 +18,11 @@ ALLOWED_ENV_KEYS = {
     "AGENT_HQ_PASSWORD", "AGENT_SP_PASSWORD", "AGENT_RJ_PASSWORD",
     "META_RW_PASSWORD", "BIRD_RO_PASSWORD", "BIRD_OWNER_PASSWORD",
     "AGENT_NOPOLICY_PASSWORD",  # test-only account (default-deny tests)
+    # stage 4 services: demo API tokens (D10) and non-secret service settings
+    "API_TOKEN_HQ", "API_TOKEN_SP", "API_TOKEN_RJ",
+    "SERVICE_LLM_PROVIDER", "SERVICE_LLM_THINKING", "SERVICE_BUDGET_USD", "SERVICE_BUDGET_SINCE",
+    "API_HOST", "API_PORT", "API_URL", "API_CORS_ORIGINS", "API_TIMEOUT_S", "API_RATE_PER_MIN",
+    "POOL_MAX_SIZE",
 }
 
 
@@ -38,7 +43,7 @@ def test_path_is_not_ignored(path):
 def test_env_example_has_no_values_for_secrets():
     env = dotenv_values(ROOT / ".env.example")
     for key, value in env.items():
-        if key.endswith("_PASSWORD") or key.endswith("_KEY"):
+        if key.endswith("_PASSWORD") or key.endswith("_KEY") or key.startswith("API_TOKEN_"):
             assert not value, f"{key} must be empty in .env.example"
 
 
