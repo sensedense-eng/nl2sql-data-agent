@@ -62,6 +62,7 @@ class RunResult:
     repairs: list[dict[str, Any]] = field(default_factory=list)   # one record per repair call (agent.repair)
     repairs_invalidated: int = 0
     presentation: Presentation | None = None   # T8; None when no presenter or no result
+    cache_hit: bool = False                  # U3: the last execution came from the result cache
 
 
 def load_catalog(settings: Settings, role: str) -> Catalog:
@@ -79,7 +80,8 @@ class Pipeline:
                  prompts: generator.PromptSet = generator.OLIST, value_hints: ValueHints | None = None,
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
                  max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
-                 dbname: str = "olist", schema_retriever: Any | None = None, pools: Any | None = None):
+                 dbname: str = "olist", schema_retriever: Any | None = None, pools: Any | None = None,
+                 cache: Any | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -92,6 +94,9 @@ class Pipeline:
         # stage 4 (U2): with a db.pool.Pools registry the executors hold no connection, so one Pipeline
         # can serve several threads; the caller owns (and closes) the pools
         self.pools = pools
+        # stage 4 (U3): cache.result_cache.ResultCache; None (the default, and always in evaluation) = off.
+        # Only guarded SQL is cached: the key needs the guard's normalized statement.
+        self.cache = cache
         self._executors_lock = threading.Lock()
         self._fixed_executor = executor      # not closed by close(): the caller owns it
         self.prompts = prompts
@@ -145,6 +150,7 @@ class Pipeline:
                    if self.repair_on_error or self.repair_on_empty else {}),
                 **({"present": self.presenter.config()} if self.presenter is not None else {}),
                 **({"database": self.dbname} if self.dbname != "olist" and not self._fixed_executor else {}),
+                "cache": self.cache.config() if self.cache is not None else False,
                 "default_limit": self.policy.default_limit, "max_limit": self.policy.max_limit,
                 "statement_timeout_ms": (self._fixed_executor.timeout_ms if self._fixed_executor
                                          else self.settings.statement_timeout_ms),
@@ -366,12 +372,27 @@ class Pipeline:
             to_run = sql
         res.executed_sql = to_run
         run.final_sql = to_run
-        ex = self._executor(res.role).run(to_run)
+        executor = self._executor(res.role)
+        use_cache = self.cache is not None and use_guard
+        limit_policy = f"{self.policy.default_limit}/{self.policy.max_limit}"
+        hit = None
+        if use_cache:
+            t = time.perf_counter()
+            hit = self.cache.get(executor.dbname, executor.account, to_run, limit_policy)
+        if hit is not None:
+            ex = ExecResult(ok=True, columns=list(hit["columns"]), rows=list(hit["rows"]),
+                            truncated=bool(hit["truncated"]), duration_ms=_ms(t))
+        else:
+            ex = executor.run(to_run)
+            if use_cache and ex.ok:
+                self.cache.put(executor.dbname, executor.account, to_run, limit_policy, ex.columns, ex.rows,
+                               ex.truncated)
         res.execution = ex
+        res.cache_hit = run.cache_hit = hit is not None
         run.step("execute", input={"sql": to_run},
                  output={"ok": ex.ok, "columns": ex.columns, "row_count": ex.row_count, "truncated": ex.truncated,
                          "rows_sample": ex.rows[:MAX_ROWS_IN_TRACE], "error_class": ex.error_class,
-                         "sqlstate": ex.sqlstate},
+                         "sqlstate": ex.sqlstate, **({"cached": hit is not None} if use_cache else {})},
                  error=ex.error_message or None, attempt=attempt, duration_ms=ex.duration_ms)
         if not ex.ok:
             if ex.error_layer:

@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     settings = load_settings()
     llm = None if args.no_ask else service_llm(settings)
-    service = Service(settings, source="mcp", llm=llm, roles=(args.role,))
+    service = Service(settings, source="mcp", llm=llm, roles=(args.role,), cache=True)
     from data_agent.mcp_server.server import build_server
     try:
         build_server(service, args.role, allow_ask=not args.no_ask).run("stdio")

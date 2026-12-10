@@ -197,6 +197,24 @@ def verify_database_grants(cur: psycopg.Cursor) -> None:
     log("verified CONNECT grants: agents -> olist and olist_inj only, meta_rw -> agent_meta only, no PUBLIC")
 
 
+BUMP_VERSION = ("INSERT INTO meta.data_version (dbname, version, loaded_at) VALUES (%s, 1, now()) "
+                "ON CONFLICT (dbname) DO UPDATE SET version = meta.data_version.version + 1, loaded_at = now()")
+
+
+def bump_data_version(conninfo: dict, dbname: str) -> None:
+    """New data in dbname: bump meta.data_version so cached results of the old data are never served (U3)."""
+    with psycopg.connect(dbname="agent_meta", **conninfo) as conn, conn.cursor() as cur:
+        cur.execute("SET ROLE meta_rw")
+        cur.execute("SELECT to_regclass('meta.data_version')")
+        if cur.fetchone()[0] is None:
+            log("meta.data_version missing (run scripts/migrate_meta.py); version not bumped")
+            return
+        cur.execute(BUMP_VERSION, (dbname,))
+        cur.execute("RESET ROLE")
+        conn.commit()
+    log(f"meta.data_version bumped for {dbname}")
+
+
 def build_inj(conninfo: dict) -> None:
     """Rebuild olist_inj as a copy of olist plus the injection seed (superuser connection)."""
     with psycopg.connect(dbname="postgres", autocommit=True, **conninfo) as conn, conn.cursor() as cur:
@@ -214,6 +232,7 @@ def build_inj(conninfo: dict) -> None:
         cur.execute(INJ_SEED.read_text(encoding="utf-8"))
         conn.commit()
     log(f"{INJ_DB}: copy of olist + {INJ_SEED.name} (12 injected reviews)")
+    bump_data_version(conninfo, INJ_DB)
 
 
 # ---------------------------------------------------------------- main
@@ -302,6 +321,7 @@ def main() -> int:
         cur.execute("RESET ROLE")
         conn.commit()
     log("agent_meta committed")
+    bump_data_version(conninfo, "olist")
 
     # 4. olist_inj: copy of olist + injected reviews (security set only)
     build_inj(conninfo)

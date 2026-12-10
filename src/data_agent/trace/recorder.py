@@ -73,6 +73,7 @@ class RunTrace:
     row_count: int | None = None
     attempts: int = 0
     repairs_invalidated: int = 0
+    cache_hit: bool = False
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     error_code: str | None = None
@@ -109,9 +110,9 @@ class TraceRecorder:
                     """INSERT INTO meta.query_run (run_id, created_at, source, role, question, config, status,
                            final_sql, row_count, attempts, repairs_invalidated, cache_hit, prompt_tokens,
                            completion_tokens, latency_ms, error_code, eval_run_id)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,%s,%s,%s,%s,%s)""",
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (run.run_id, run.created_at, run.source, run.role, run.question, Jsonb(json_safe(run.config)),
-                     run.status, run.final_sql, run.row_count, run.attempts, run.repairs_invalidated,
+                     run.status, run.final_sql, run.row_count, run.attempts, run.repairs_invalidated, run.cache_hit,
                      run.prompt_tokens, run.completion_tokens, run.latency_ms, run.error_code, run.eval_run_id))
                 cur.executemany(
                     """INSERT INTO meta.trace_step (run_id, seq, attempt, step_type, input, output, error,

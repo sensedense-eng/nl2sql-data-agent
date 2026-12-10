@@ -273,6 +273,7 @@
 | U6 | 完成：`mcp_server/`（`mcp` SDK 2.3.0 的 `MCPServer`，stdio）。四个工具都走 `service.core.Service`，角色由 `--role` 固定，`--no-ask` 只开放三个不花钱的工具。测试 `test_mcp.py` 6 个（SDK 进程内客户端）；另外用真实 stdio 子进程从 `C:\` 启动验证：sp 只看到 SP，`DROP` 被 G04 拒绝。配置说明 `docs/mcp_setup.md`（格式按 2026-12-11 的官方文档核对）。**桌面端的实际加载需要你来做**（完成标准 6） |
 | U8 | 完成：README（Mermaid 架构图、快速开始、API 状态码、4 张截图）、`docs/demo_script.md`（2 分钟，三角色同问、pg_sleep 被 G08 拦截、查看 trace）。演示脚本中的数字由 `run_sql` 实测（2017 年订单：hq 45,101，sp 17,760，rj 6,225），sp 页面上的 12 个月之和等于 17,760。UI 小改动：SQL 自动换行；trace 中 guard 和 execute 两步默认展开；拦截示例改为 pg_sleep（比生成 10 亿行更能稳定触发 guard）。已知问题：地区角色的结论中，模型自己写的范围说明和代码追加的固定说明会重复，属第 3 阶段的设计，本阶段不改（要改提示词就要重测） |
 | U9 | 完成：回归（2026-12-11，HEAD `f212b04`）：全部测试 1129 通过；SQL 安全集 203/203；BIRD 自检 2 `fa8448d3` 491/500，改写后结果不同的 0 道；Olist 金标题重放通过。小结见 `docs/stage4_summary.md` |
+| U3 | 完成（2026-12-11，分支 feat/result-cache）：`cache/result_cache.py`，新增 `meta.data_version` 表（Q4-4），TTL 默认 600 秒（Q4-5，`CACHE_TTL_S`）。只有 API 和 MCP 开启；评测从不开启，有静态测试检查。`setup_db.py` 每次导入后将版本加一，手动改数据后用 `scripts/bump_data_version.py`。测试：`test_cache.py` 8 个（sp 与 hq 执行同一 SQL 不共享；换写法命中；TTL 为 0 和手动过期都不命中；版本变化后不命中；失败和拒绝不缓存；trace 和 query_run 记录命中；默认关闭），`test_cache_codec.py`（类型往返、键的每一部分、两处 SQL 一致） |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
@@ -297,3 +298,5 @@
 | S4-7 | 2026-12-11 | U2 的重置方式定为归还时在 autocommit 下执行 `DISCARD ALL`，不需要额外处理客户端的预编译缓存：psycopg 3.3.9 在 ROLLBACK 和 DISCARD ALL 时都会清空客户端缓存（`psycopg/_preparing.py`），执行器每次查询后都回滚。池大小为 1、同一连接借还 25 次、每次 `prepare=True` 的测试通过，只读设置每次都生效（S4-6） |
 | S4-8 | 2026-12-11 | 连接池忙（`busy`）和连接失败（`connection`）属于基础设施错误，不触发自修复（原来连接失败也会触发，属于浪费调用） |
 | S4-9 | 2026-12-11 | MCP 工具收到未声明的参数（如 `role`）时，SDK 忽略它而不是报错。计划原写"带多余参数被拒绝"，改为"被忽略，不能切换角色"，由测试证明传 `role=hq` 后仍然只看到 SP。安全性不变，因为角色根本不是工具的输入 |
+| S4-10 | 2026-12-11 | 缓存键使用 guard 输出的 SQL，不另做规范化。空白、关键字大小写、注释在 guard 输出中已经统一；别名不同、未加引号标识符的大小写不同（`OLIST.orders` 与 `olist.orders`）会得到不同的键。这只会少命中，不会错命中，所以接受，并写进测试和模块说明 |
+| S4-11 | 2026-12-11 | 测试 `test_data_version_change_invalidates` 每次运行会把 `meta.data_version` 中 olist 的版本加一。这只会让已有缓存失效，没有其他影响 |

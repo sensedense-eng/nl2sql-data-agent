@@ -100,7 +100,7 @@ def query_response(r: RunResult, latency_ms: int) -> tuple[int, dict[str, Any]]:
         "run_id": str(r.run_id), "status": r.status, "message": "",
         "generated_sql": r.generated_sql, "executed_sql": r.executed_sql, "rewrites": list(r.rewrites),
         "guard": None, "columns": [], "rows": [], "row_count": 0, "truncated": False,
-        "chart": None, "conclusion": None, "conclusion_source": None, "cache_hit": False,
+        "chart": None, "conclusion": None, "conclusion_source": None, "cache_hit": r.cache_hit,
         "attempts": r.attempts, "latency_ms": latency_ms, "error_class": None}
     if ex is not None and ex.ok:
         body["columns"] = list(ex.columns)
@@ -159,7 +159,7 @@ def create_app(service: Service | None = None, settings: Settings | None = None)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if state["service"] is None:
-            state["service"] = Service(settings, source="api", llm=service_llm(settings))
+            state["service"] = Service(settings, source="api", llm=service_llm(settings), cache=True)
         state["workers"] = cf.ThreadPoolExecutor(max_workers=8, thread_name_prefix="query")
         try:
             yield
