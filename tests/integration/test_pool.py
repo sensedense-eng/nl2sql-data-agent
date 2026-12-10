@@ -100,10 +100,11 @@ def test_session_settings_do_not_survive_return(settings):
 
 
 def test_timeout_then_connection_still_usable(settings):
+    # three-way cross join: slow on the full data and on the CI fixture (756 rows -> 4.3e8 combinations)
     with Pools(settings, max_size=1) as pools:
         ex = Executor(settings, "agent_hq", settings.password("agent_hq"), timeout_ms=200,
                       pool=pools.get("agent_hq", "olist"))
-        r = ex.run("SELECT count(*) FROM olist.geolocation a, olist.geolocation b")
+        r = ex.run("SELECT count(*) FROM olist.geolocation a, olist.geolocation b, olist.geolocation c")
         assert not r.ok and r.error_class == "timeout"
         r = ex.run(PROBE)
         assert r.ok and r.rows[0][0] == "agent_hq"

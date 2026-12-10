@@ -21,7 +21,8 @@ COUNT_SQL = "```sql\nSELECT count(*) AS order_count FROM olist.orders\n```"
 REPLIES = {
     "订单一共有多少": COUNT_SQL,
     "删除所有订单": "```sql\nDELETE FROM olist.orders\n```",
-    "很慢的查询": "```sql\nSELECT count(*) AS n FROM olist.geolocation a, olist.geolocation b\n```",
+    # three-way cross join so it also times out on the small CI fixture
+    "很慢的查询": "```sql\nSELECT count(*) AS n FROM olist.geolocation a, olist.geolocation b, olist.geolocation c\n```",
     "按州统计订单": "```sql\nSELECT customer_state, count(*) AS n FROM olist.orders GROUP BY 1 ORDER BY 2 DESC\n```",
     "睡一会儿": "SLEEP",
 }
