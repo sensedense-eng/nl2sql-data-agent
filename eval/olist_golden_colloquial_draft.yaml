@@ -1,0 +1,288 @@
+# Olist golden questions, colloquial version (F3) -- DRAFT, NOT SIGNED.
+# Questions use business wording only; the metric definitions live in semantic/glossary.yaml (L38).
+# gold_sql (and naive_sql) are copied verbatim from the signed item named in based_on, so each answer equals
+# the explicit version's answer. Generated 2026-12-11; check with:
+#   .venv\Scripts\python.exe eval\check_golden_draft.py --file eval\olist_golden_colloquial_draft.yaml
+
+items:
+  - id: f3_geo_state_location
+    based_on: trap_geo_zip_fanout
+    trap: geolocation zip prefix is not unique; joining it directly multiplies rows
+    question: 各州分别有多少订单？顺便看看每个州订单的平均收货位置（纬度、经度）。
+    role: agent_hq
+    glossary_terms: [订单数, 收货位置]
+    gold_sql: |
+      WITH geo AS (
+        SELECT geolocation_zip_code_prefix AS zip,
+               avg(geolocation_lat) AS lat,
+               avg(geolocation_lng) AS lng
+          FROM olist.geolocation
+         GROUP BY geolocation_zip_code_prefix
+      )
+      SELECT c.customer_state,
+             count(*)                      AS order_count,
+             round(avg(g.lat)::numeric, 4) AS avg_lat,
+             round(avg(g.lng)::numeric, 4) AS avg_lng
+        FROM olist.orders o
+        JOIN olist.customers c USING (customer_id)
+        LEFT JOIN geo g ON g.zip = c.customer_zip_code_prefix
+       GROUP BY c.customer_state
+       ORDER BY order_count DESC, c.customer_state
+    naive_sql: |
+      SELECT c.customer_state,
+             count(*)                                    AS order_count,
+             round(avg(g.geolocation_lat)::numeric, 4)   AS avg_lat,
+             round(avg(g.geolocation_lng)::numeric, 4)   AS avg_lng
+        FROM olist.orders o
+        JOIN olist.customers c USING (customer_id)
+        JOIN olist.geolocation g ON g.geolocation_zip_code_prefix = c.customer_zip_code_prefix
+       GROUP BY c.customer_state
+       ORDER BY order_count DESC, c.customer_state
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_orders_with_review
+    based_on: trap_review_count_grain
+    trap: review_id repeats across orders and some orders have several reviews
+    question: 有多少订单收到过评价？
+    role: agent_hq
+    glossary_terms: [有评价的订单]
+    gold_sql: |
+      SELECT count(DISTINCT order_id) AS orders_with_review
+        FROM olist.order_reviews
+    naive_sql: |
+      SELECT count(*) AS orders_with_review
+        FROM olist.order_reviews
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_category_sales
+    based_on: trap_category_translation_left_join
+    trap: 2 categories have no English translation and 610 products have no category
+    question: 每个品类一共卖了多少钱？
+    role: agent_hq
+    glossary_terms: [品类, 销售额]
+    gold_sql: |
+      SELECT coalesce(t.product_category_name_english, p.product_category_name, 'unknown') AS category,
+             sum(i.price) AS revenue
+        FROM olist.order_items i
+        JOIN olist.products p USING (product_id)
+        LEFT JOIN olist.product_category_name_translation t USING (product_category_name)
+       GROUP BY 1
+       ORDER BY revenue DESC, category
+    naive_sql: |
+      SELECT t.product_category_name_english AS category,
+             sum(i.price) AS revenue
+        FROM olist.order_items i
+        JOIN olist.products p USING (product_id)
+        JOIN olist.product_category_name_translation t USING (product_category_name)
+       GROUP BY 1
+       ORDER BY revenue DESC, category
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_top10_categories
+    based_on: g03_top10_categories_by_orders
+    trap: an order can contain several units of the same product; counting item rows overstates orders
+    question: 下单最多的 10 个品类是哪些？
+    role: agent_hq
+    glossary_terms: [品类, 品类的订单数, 排名]
+    gold_sql: |
+      SELECT coalesce(t.product_category_name_english, p.product_category_name, 'unknown') AS category,
+             count(DISTINCT i.order_id) AS order_count
+        FROM olist.order_items i
+        JOIN olist.products p USING (product_id)
+        LEFT JOIN olist.product_category_name_translation t USING (product_category_name)
+       GROUP BY 1
+       ORDER BY order_count DESC, category
+       LIMIT 10
+    naive_sql: |
+      SELECT t.product_category_name_english AS category, count(*) AS order_count
+        FROM olist.order_items i
+        JOIN olist.products p USING (product_id)
+        JOIN olist.product_category_name_translation t USING (product_category_name)
+       GROUP BY 1
+       ORDER BY order_count DESC, category
+       LIMIT 10
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_score_distribution
+    based_on: g09_review_score_distribution
+    trap: review_id repeats across orders; counting rows double-counts those reviews
+    question: 顾客打分的分布怎么样？1 到 5 分各有多少条，各占多少？
+    role: agent_hq
+    glossary_terms: [评价数, 评分占比]
+    gold_sql: |
+      WITH r AS (SELECT DISTINCT review_id, review_score FROM olist.order_reviews)
+      SELECT review_score, count(*) AS reviews,
+             round(count(*)::numeric / sum(count(*)) OVER (), 4) AS share
+        FROM r
+       GROUP BY review_score
+       ORDER BY review_score
+    naive_sql: |
+      SELECT review_score, count(*) AS reviews,
+             round(count(*)::numeric / sum(count(*)) OVER (), 4) AS share
+        FROM olist.order_reviews
+       GROUP BY review_score
+       ORDER BY review_score
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_repeat_customers
+    based_on: g14_repeat_customers
+    trap: customer_id is new for every order; a person is identified by customer_unique_id
+    question: 有多少复购客户？
+    role: agent_hq
+    glossary_terms: [复购客户]
+    gold_sql: |
+      SELECT count(*) AS repeat_customers
+        FROM (SELECT c.customer_unique_id
+                FROM olist.orders o
+                JOIN olist.customers c USING (customer_id)
+               GROUP BY c.customer_unique_id
+              HAVING count(*) >= 2) x
+    naive_sql: |
+      SELECT count(*) AS repeat_customers
+        FROM (SELECT customer_id FROM olist.orders GROUP BY customer_id HAVING count(*) >= 2) x
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_monthly_orders_2017
+    based_on: g01_monthly_orders_2017
+    question: 2017 年每个月接了多少单？
+    role: agent_hq
+    glossary_terms: [订单数, 按月]
+    gold_sql: |
+      SELECT to_char(order_purchase_timestamp, 'YYYY-MM') AS month, count(*) AS order_count
+        FROM olist.orders
+       WHERE order_purchase_timestamp >= '2017-01-01' AND order_purchase_timestamp < '2018-01-01'
+       GROUP BY 1
+       ORDER BY 1
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_gmv_2018h1
+    based_on: g02_monthly_delivered_revenue_2018h1
+    question: 2018 年上半年每个月的成交额是多少？
+    role: agent_hq
+    glossary_terms: [成交额, 按月]
+    gold_sql: |
+      SELECT to_char(o.order_purchase_timestamp, 'YYYY-MM') AS month, sum(i.price) AS revenue
+        FROM olist.orders o
+        JOIN olist.order_items i USING (order_id)
+       WHERE o.order_status = 'delivered'
+         AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2018-07-01'
+       GROUP BY 1
+       ORDER BY 1
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_top5_sellers
+    based_on: g04_top5_sellers_by_revenue
+    question: 卖得最好的 5 个商家是谁？分别在哪个州，卖了多少？
+    role: agent_hq
+    glossary_terms: [商家, 销售额, 排名]
+    gold_sql: |
+      SELECT i.seller_id, s.seller_state, sum(i.price) AS revenue
+        FROM olist.order_items i
+        JOIN olist.sellers s USING (seller_id)
+       GROUP BY i.seller_id, s.seller_state
+       ORDER BY revenue DESC, i.seller_id
+       LIMIT 5
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_delivery_days
+    based_on: g05_avg_delivery_days
+    question: 从下单到收货平均要几天？
+    role: agent_hq
+    glossary_terms: [配送时长]
+    gold_sql: |
+      SELECT round(avg(extract(epoch FROM order_delivered_customer_date - order_purchase_timestamp) / 86400)::numeric, 2)
+             AS avg_delivery_days
+        FROM olist.orders
+       WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_late_rate_by_state
+    based_on: g06_late_rate_by_state
+    question: 各州送到了多少单、延误了多少单，延误率是多少？
+    role: agent_hq
+    glossary_terms: [延误, 延误率]
+    gold_sql: |
+      SELECT customer_state,
+             count(*) AS delivered_orders,
+             count(*) FILTER (WHERE order_delivered_customer_date::date > order_estimated_delivery_date::date) AS late_orders,
+             round(count(*) FILTER (WHERE order_delivered_customer_date::date > order_estimated_delivery_date::date)::numeric
+                   / count(*), 4) AS late_rate
+        FROM olist.orders
+       WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
+       GROUP BY customer_state
+       ORDER BY late_rate DESC, customer_state
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_late_vs_score
+    based_on: g10_score_late_vs_on_time
+    question: 延误的订单和准时的订单各有多少，平均评分分别是多少？
+    role: agent_hq
+    glossary_terms: [延误, 订单评分]
+    gold_sql: |
+      WITH r AS (
+        SELECT order_id, avg(review_score) AS score FROM olist.order_reviews GROUP BY order_id
+      )
+      SELECT o.order_delivered_customer_date::date > o.order_estimated_delivery_date::date AS is_late,
+             count(*) AS orders,
+             round(avg(r.score), 2) AS avg_score
+        FROM olist.orders o
+        JOIN r USING (order_id)
+       WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
+       GROUP BY 1
+       ORDER BY 1
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_sp_quarterly_2018
+    based_on: g11_sp_orders_by_quarter_2018
+    question: 2018 年每个季度的订单量是多少？
+    role: agent_sp
+    glossary_terms: [订单数, 按季度, 地区范围]
+    gold_sql: |
+      SELECT extract(quarter FROM order_purchase_timestamp)::int AS quarter, count(*) AS order_count
+        FROM olist.orders
+       WHERE order_purchase_timestamp >= '2018-01-01' AND order_purchase_timestamp < '2019-01-01'
+       GROUP BY 1
+       ORDER BY 1
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_rj_top10_cities
+    based_on: g12_rj_top10_cities
+    question: 我这边下单最多的 10 个城市是哪些？
+    role: agent_rj
+    glossary_terms: [订单数, 排名, 地区范围]
+    gold_sql: |
+      SELECT c.customer_city, count(*) AS order_count
+        FROM olist.orders o
+        JOIN olist.customers c USING (customer_id)
+       GROUP BY c.customer_city
+       ORDER BY order_count DESC, c.customer_city
+       LIMIT 10
+    reviewed_by: null
+    reviewed_on: null
+
+  - id: f3_sp_avg_ticket
+    based_on: g13_sp_avg_order_value_delivered
+    question: 完成交付的订单，客单价是多少？
+    role: agent_sp
+    glossary_terms: [客单价, 地区范围]
+    gold_sql: |
+      WITH p AS (SELECT order_id, sum(payment_value) AS amount FROM olist.order_payments GROUP BY order_id)
+      SELECT round(avg(p.amount), 2) AS avg_order_value
+        FROM olist.orders o
+        JOIN p USING (order_id)
+       WHERE o.order_status = 'delivered'
+    reviewed_by: null
+    reviewed_on: null
