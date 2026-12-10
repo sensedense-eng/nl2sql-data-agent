@@ -99,7 +99,9 @@ def show_trace(role: str, run_id: str) -> None:
             if s.get("error"):
                 head += " · 出错"
             st.markdown(head)
-            st.json({"input": s["input"], "output": s["output"]}, expanded=False)
+            # guard and execute are short and are what a reviewer looks for; generate/summarize hold long prompts
+            st.json({"input": s["input"], "output": s["output"]},
+                    expanded=2 if s["step"] in ("guard", "execute") else False)
 
 
 def main() -> None:

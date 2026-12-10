@@ -96,7 +96,10 @@ def meta_connect(settings: Settings) -> psycopg.Connection:
 
 
 def recorded_spend(settings: Settings, since: str) -> float:
-    """LLM cost of api/mcp runs since `since` (UTC date), from the cost_usd of their trace steps."""
+    """LLM cost of api/mcp runs since `since`, from the cost_usd of their trace steps.
+
+    `since` is a date taken at midnight in the meta database session's time zone (Asia/Shanghai here).
+    """
     with meta_connect(settings) as conn:
         row = conn.execute(
             """SELECT coalesce(sum((s.output->>'cost_usd')::float8), 0)
