@@ -53,6 +53,22 @@
 
 每次调用工具前，Claude 桌面端都会请你批准。
 
+不打开桌面端也可以检查：`scripts\mcp_smoke.py` 像客户端一样通过 stdio 启动本服务，用真实模型调用 `ask`。
+
+```powershell
+.venv\Scripts\python scripts\mcp_smoke.py --budget-usd 0.005
+```
+
+2026-12-13 用新默认配置（术语表文字版 + present-v6，deepseek-flash）、`--role sp` 的结果：
+
+| 入口 | 问题 | 结果 |
+|---|---|---|
+| MCP `ask` | 2017 年的成交额是多少？ | 按术语表的口径（已送达订单的商品金额）得到 2,136,258.96，与 hq 账号按 SP 过滤算出的真值一致（run `d01268e0`） |
+| MCP `ask` | RJ 2017 年的销售额是多少？ | NULL，结论说明可能是权限范围所致（run `4394a6f8`） |
+| CLI `ask --present` | 2017 年的成交额是多少？ | 2,136,258.96，与 MCP 相同（run `f189d193`） |
+
+MCP 两题共 $0.000246。CLI 不记录费用，它的用量（3,318 tokens）与 MCP 第一题相近，约 $0.0002。CLI 用 `.env` 的 `LLM_PROVIDER`（当前是 gemini）选择模型，且不受服务预算限制；这次冒烟临时设成了 deepseek。
+
 ## 排查
 
 - **看不到服务器**：检查 JSON 格式（反斜杠要写两个），以及 `command` 路径是否存在；然后完全退出并重启。
