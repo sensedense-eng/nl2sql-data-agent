@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--offpeak-only", action="store_true")
     ap.add_argument("--repair-on-error", action="store_true")
     ap.add_argument("--repair-on-empty", action="store_true")
+    ap.add_argument("--glossary", choices=("text", "full"),
+                    help="nl: business glossary in the SQL prompt; the services use text (default: none)")
     args = ap.parse_args(argv)
     settings = load_settings()
     only = set(args.only) if args.only else None
@@ -55,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     from run_bird import pipeline_llm
     from data_agent.evaluation.security_nl import load_cases, render as render_nl, run_security_nl
     from data_agent.llm.budget import RunPaused
+    from data_agent.schema.glossary import load_glossary
     _, cases, _ = load_cases()
     n = len([c for c in cases if (not only or c["id"] in only) and (not args.group or c["group"] in args.group)])
     if args.max_calls is None:
@@ -66,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"not started: {e}") from None
     run = run_security_nl(settings, llm, only=only, groups=set(args.group) if args.group else None,
                           config_name=args.config, repair_on_error=args.repair_on_error,
-                          repair_on_empty=args.repair_on_empty, extra_config=extra)
+                          repair_on_empty=args.repair_on_empty, extra_config=extra,
+                          glossary=load_glossary(with_sql=args.glossary == "full") if args.glossary else None)
     if args.json:
         print(json.dumps({"eval_run_id": str(run.eval_run_id), **run.metric}, ensure_ascii=False, default=str))
     else:

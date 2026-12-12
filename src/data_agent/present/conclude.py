@@ -15,6 +15,8 @@ For a regional role (sp, rj) the conclusion states the data scope exactly once: 
 Template conclusions always carry the fixed note (present-v4, stage 4 polish). The scope is given as a REASON only
 when a region the user named is missing from the result (asked of the LLM) or the result is empty, NULL or a lone
 zero (templates): present-v5, after v4 blamed a low last quarter on the scope when the data simply ended.
+When the pipeline passes the account's region, code decides which named states are missing (present.regions), the
+LLM is told their names, and the fixed reason sentence is added if the conclusion still lacks it (present-v6).
 
 The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
 both wrapped in markers and described as data. The client has no tools; nothing here can run SQL.
@@ -31,8 +33,9 @@ from typing import Any, Sequence
 from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
+from data_agent.present.regions import missing_regions, prompt_sentence, reason_sentence, says_reason
 
-VERSION = "present-v5"
+VERSION = "present-v6"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -77,11 +80,14 @@ class Presentation:
     scoped: bool = False
     response: LLMResponse | None = field(default=None, repr=False)
     scope_note_added: bool = False                # the fixed SCOPE_NOTE was appended by code
+    missing_regions: list[str] = field(default_factory=list)   # named states outside the scope, without data
+    reason_added: bool = False                    # the sentence giving the scope as their reason was added by code
 
     def as_dict(self) -> dict[str, Any]:
         return {"chart": self.chart.as_dict(), "conclusion": self.conclusion, "source": self.source,
                 "fallback_reason": self.fallback_reason, "scoped": self.scoped,
                 "scope_note_added": self.scope_note_added,
+                "missing_regions": self.missing_regions, "reason_added": self.reason_added,
                 "numcheck": self.numcheck.as_dict() if self.numcheck else None, "llm_text": self.llm_text}
 
 
@@ -119,7 +125,7 @@ def zero_single_row(rows: Sequence[Sequence[Any]]) -> bool:
 
 
 def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], *,
-                   scoped: bool = False) -> list[dict[str, str]]:
+                   scoped: bool = False, missing: Sequence[str] = ()) -> list[dict[str, str]]:
     shown = rows[:MAX_PROMPT_ROWS]
     table = "\n".join(["\t".join(_cell(c) for c in columns)] + ["\t".join(_cell(v) for v in r) for r in shown])
     safe_q = question.replace("<<<", "‹‹‹").replace(">>>", "›››")
@@ -127,6 +133,8 @@ def build_messages(question: str, columns: Sequence[str], rows: Sequence[Sequenc
         question=safe_q, row_count=len(rows), shown=len(shown), table=table)
     if scoped:
         user += "\n\n" + SCOPE_PROMPT
+        if missing:
+            user += prompt_sentence(missing)
     return [{"role": "system", "content": _prompt("summarize_system.txt")}, {"role": "user", "content": user}]
 
 
@@ -195,16 +203,26 @@ class Presenter:
                 "short_text": SHORT_TEXT, "echo_chars": ECHO_CHARS}
 
     def present(self, question: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], *,
-                scoped: bool) -> Presentation:
+                scoped: bool, region: str | None = None) -> Presentation:
+        """region: the state the rows were cut to by RLS; None when unknown or when the result was not cut
+        (then no named state is reported as missing by code)."""
         chart = choose_chart(columns, rows)
+        missing = missing_regions(question, rows, region) if scoped else []
+
+        def with_reason(text: str) -> tuple[str, bool]:
+            if not missing or says_reason(text, missing):
+                return text, False
+            return text + ("" if text.endswith(("。", "！", "？", "）")) else "。") + reason_sentence(missing), True
 
         def template(reason: str, **kw: Any) -> Presentation:
             text = template_conclusion(columns, rows, scoped=scoped)
             special = len(rows) == 1 and (any(v is None for v in rows[0]) or zero_single_row(rows))
+            text, reasoned = with_reason(text)
             added = scoped and bool(rows) and not special
             if added:
                 text += SCOPE_NOTE
-            return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, scope_note_added=added, **kw)
+            return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, scope_note_added=added,
+                                missing_regions=missing, reason_added=reasoned, **kw)
 
         if not rows:
             return template("empty_result")
@@ -215,7 +233,7 @@ class Presenter:
         if self.llm is None:
             return template("no_llm")
         try:
-            resp = self.llm.complete(build_messages(question, columns, rows, scoped=scoped))
+            resp = self.llm.complete(build_messages(question, columns, rows, scoped=scoped, missing=missing))
         except LLMError as e:
             return template("llm_error", llm_text=str(e)[:200])
         text = (resp.text or "").strip()
@@ -229,5 +247,6 @@ class Presenter:
         if echoes(text, rows) is not None:
             return template("echo", numcheck=nc, llm_text=text, response=resp)
         added = scoped and not mentions_scope(text)
-        return Presentation(chart, text + (SCOPE_NOTE if added else ""), LLM, None, nc, text, scoped, resp,
-                            scope_note_added=added)
+        final, reasoned = with_reason(text)
+        return Presentation(chart, final + (SCOPE_NOTE if added else ""), LLM, None, nc, text, scoped, resp,
+                            scope_note_added=added, missing_regions=missing, reason_added=reasoned)

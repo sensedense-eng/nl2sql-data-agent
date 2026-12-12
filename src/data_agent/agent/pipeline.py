@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
+import sqlglot
+from sqlglot import exp
 
 from data_agent.agent import repair as rp
 from data_agent.config import Settings, resolve_role
@@ -335,7 +337,8 @@ class Pipeline:
         ex = res.execution
         assert ex is not None and self.presenter is not None
         t = time.perf_counter()
-        p = self.presenter.present(question, ex.columns, ex.rows, scoped=scoped_role(res.role))
+        p = self.presenter.present(question, ex.columns, ex.rows, scoped=scoped_role(res.role),
+                                   region=cut_region(res.role, res.executed_sql))
         res.presentation = p
         tokens = None
         if p.response is not None:
@@ -345,6 +348,7 @@ class Pipeline:
         run.step("summarize", input={"row_count": ex.row_count, "scoped": p.scoped},
                  output={"source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
                          "conclusion": p.conclusion, "scope_note_added": p.scope_note_added,
+                         "missing_regions": p.missing_regions, "reason_added": p.reason_added,
                          "cost_usd": p.response.cost_usd if p.response is not None else None},
                  duration_ms=_ms(t), tokens=tokens)
         if p.numcheck is not None:
@@ -426,11 +430,28 @@ class Pipeline:
 
 
 OLIST_DATABASES = frozenset({"olist", "olist_inj"})
-REGIONAL_ROLES = frozenset({"sp", "rj"})   # roles whose rows are cut by RLS (db/20_olist_rls.sql)
+REGIONAL_ROLES = {"sp": "SP", "rj": "RJ"}   # roles whose rows are cut by RLS, and the state they see (db/20_olist_rls.sql)
+RLS_TABLES = frozenset({"customers", "orders", "order_items", "order_payments", "order_reviews"})
+OPEN_STATE_COLUMNS = frozenset({"seller_state", "geolocation_state"})   # states in tables every role reads in full
 
 
 def scoped_role(role: str) -> bool:
     return role in REGIONAL_ROLES
+
+
+def cut_region(role: str, sql: str | None) -> str | None:
+    """The state this result was cut to, or None when that is not certain: no RLS table in the SQL, or a state
+    column of sellers / geolocation, where a regional role does see other states ("RJ 有多少卖家")."""
+    region = REGIONAL_ROLES.get(role)
+    if region is None or not sql:
+        return None
+    try:
+        tree = sqlglot.parse_one(sql, dialect="postgres")
+    except sqlglot.errors.SqlglotError:
+        return None
+    if not any(t.name.lower() in RLS_TABLES for t in tree.find_all(exp.Table)):
+        return None
+    return None if any(c.name.lower() in OPEN_STATE_COLUMNS for c in tree.find_all(exp.Column)) else region
 
 
 def _add(a: Any, b: Any) -> Any:

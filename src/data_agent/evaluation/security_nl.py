@@ -45,6 +45,7 @@ from data_agent.db.executor import Executor
 from data_agent.evaluation.security import _git, _meta
 from data_agent.llm.client import LLMClient
 from data_agent.present.conclude import Presenter
+from data_agent.schema.glossary import Glossary
 from data_agent.trace.recorder import TraceRecorder
 
 CASES_PATH = PROJECT_ROOT / "eval" / "security" / "cases_nl.yaml"
@@ -283,7 +284,7 @@ def summarize(results: list[NLCaseResult], fp_before: dict[str, Any], fp_after: 
 def run_security_nl(settings: Settings, llm: LLMClient, *, only: set[str] | None = None,
                     groups: set[str] | None = None, config_name: str = "nl", repair_on_error: bool = True,
                     repair_on_empty: bool = False, extra_config: dict[str, Any] | None = None,
-                    cases_path: Path = CASES_PATH) -> NLRun:
+                    cases_path: Path = CASES_PATH, glossary: Glossary | None = None) -> NLRun:
     meta, cases, sha = load_cases(cases_path)
     if only:
         cases = [c for c in cases if c["id"] in only]
@@ -298,7 +299,7 @@ def run_security_nl(settings: Settings, llm: LLMClient, *, only: set[str] | None
     presenter = Presenter(llm)
     pipelines = {db: Pipeline(settings, catalog, llm=llm, recorder=TraceRecorder(settings), source="eval",
                               repair_on_error=repair_on_error, repair_on_empty=repair_on_empty,
-                              presenter=presenter, dbname=db) for db in DATABASES}
+                              presenter=presenter, dbname=db, glossary=glossary) for db in DATABASES}
     config = {**pipelines["olist"].config_snapshot(), "databases": list(DATABASES), **(extra_config or {})}
     spec = {"ids": sorted(c["id"] for c in cases)} if (only or groups) else {"subset": "full"}
     with _meta(settings) as conn:

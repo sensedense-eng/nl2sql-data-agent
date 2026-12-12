@@ -32,7 +32,8 @@ def test_present_base_is_the_historic_version():
         pytest.skip("shallow clone without the base commit")
     old = run_f3.present_base()
     new = run_f3.conclude
-    assert (old.VERSION, new.VERSION) == ("present-v4", "present-v5")
+    assert (old.VERSION, new.VERSION) == ("present-v5", "present-v6")
+    # present-v6 leaves the prompt of v5 as it was unless a named state is missing
     a, b = (m.build_messages("q", ["a"], [(1,)], scoped=True) for m in (old, new))
-    assert a[0] == b[0] and a[1] != b[1]
+    assert a == b != new.build_messages("q", ["a"], [(1,)], scoped=True, missing=["RJ"])
     assert run_f3.numcheck is new.numcheck        # the current modules are untouched

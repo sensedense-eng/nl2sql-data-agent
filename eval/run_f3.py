@@ -4,12 +4,13 @@
     python eval/run_f3.py --budget-usd 0.05 --out eval/olist/f3/results.json
     python eval/run_f3.py --budget-usd 0.01 --parts sql --only f3_late_vs_score --out eval/olist/f3/results_revised_item.json
     python eval/run_f3.py --budget-usd 0.01 --parts present --out eval/olist/f3/results_present_v5.json
-    python eval/run_f3.py --budget-usd 0.002 --parts region --out eval/olist/f3/results_present_v5_region.json
+    python eval/run_f3.py --budget-usd 0.002 --parts region --out eval/olist/f3/results_present_v6_region.json
 
 SQL part: A, A+glossary, A+glossary text only, A+value hints, D-all; 3 rounds, one run of every configuration per
 round (interleaved, so a drift of the model over time hits all configurations alike). Conclusion part: an earlier
 version (code and prompts of commit BASE_COMMIT) and the current one write conclusions for the same gold results,
-3 times. results.json was made at a768970, where the earlier version was present-v2 and the current one present-v4.
+3 times. results.json was made at a768970, where the earlier version was present-v2 and the current one present-v4;
+results_present_v5*.json at da832cc / d422356, with present-v4 and present-v5.
 One budget covers everything. Before every run the rest is projected from the spend so far; a projection above the
 budget stops the evaluation (exit 3) and keeps what is done. DeepSeek, thinking off, off-peak only, cache off.
 """
@@ -24,6 +25,7 @@ import types
 from pathlib import Path
 from typing import Any
 
+from data_agent.agent.pipeline import REGIONAL_ROLES
 from data_agent.config import PROJECT_ROOT, load_settings
 from data_agent.db.executor import Executor
 from data_agent.evaluation.golden import COLLOQUIAL_PATH, ROLE_OF_ACCOUNT, load_items, run_golden
@@ -34,7 +36,7 @@ from data_agent.schema.glossary import load_glossary
 from data_agent.values import olist as ov
 
 ROUNDS = 3
-BASE_VERSION, BASE_COMMIT = "present-v4", "3d7e492"      # main before F3
+BASE_VERSION, BASE_COMMIT = "present-v5", "1b1906b"      # before the reason for missing regions
 CONFIGS: dict[str, dict[str, Any]] = {
     "A": {},
     "A+glossary": {"glossary": "full"},
@@ -130,10 +132,12 @@ def run_region(llm: Any, settings: Any, save: Any) -> None:
             with Executor.for_role(settings, role) as ex:
                 g = ex.run(sql)
             for label, mod in ((BASE_VERSION, base), (conclude.VERSION, conclude)):
-                p = mod.Presenter(llm).present(question, g.columns, g.rows, scoped=True)
+                kw = {"region": REGIONAL_ROLES[role]} if mod is conclude else {}      # unknown to earlier versions
+                p = mod.Presenter(llm).present(question, g.columns, g.rows, scoped=True, **kw)
                 save({"version": label, "round": rnd, "role": role, "question": question, "rows": [list(x) for x in g.rows],
                       "source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
-                      "conclusion": p.conclusion, "cost_usd": p.response.cost_usd if p.response else None})
+                      "conclusion": p.conclusion, "reason_added": getattr(p, "reason_added", None),
+                      "cost_usd": p.response.cost_usd if p.response else None})
 
 
 def dry_run(settings: Any, items: list[dict[str, Any]]) -> None:
