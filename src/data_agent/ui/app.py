@@ -50,7 +50,8 @@ def show_status(code: int, b: dict[str, Any]) -> None:
     elif status == "empty":
         st.info(f"**{label}**")
     if b.get("latency_ms") is not None:
-        st.caption(f"run_id `{b.get('run_id', '-')}` · 耗时 {b['latency_ms']} ms · 尝试 {b.get('attempts', '-')} 次")
+        hit = " · 结果来自缓存（未访问业务库）" if b.get("cache_hit") else ""
+        st.caption(f"run_id `{b.get('run_id', '-')}` · 耗时 {b['latency_ms']} ms · 尝试 {b.get('attempts', '-')} 次{hit}")
 
 
 def show_sql(b: dict[str, Any]) -> None:

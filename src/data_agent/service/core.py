@@ -34,7 +34,7 @@ TRACE_FIELDS = {
                             "finish_reason", "cost_usd"]},
     "guard": {"input": ["sql"], "output": ["ok", "rule_id", "category", "message", "sql", "rewrites"]},
     "execute": {"input": ["sql"], "output": ["ok", "columns", "row_count", "truncated", "error_class",
-                                             "sqlstate"]},
+                                             "sqlstate", "cached"]},
     "repair": {"input": ["trigger"], "output": ["sql", "error_code", "cost_usd"]},
     "intent_check": {"input": [], "output": ["ok", "missing"]},
     "chart": {"input": [], "output": ["kind", "x", "y", "reason"]},
@@ -128,18 +128,26 @@ class Service:
 
     def __init__(self, settings: Settings, *, source: str, llm: LLMClient | None,
                  roles: tuple[str, ...] = tuple(APP_ROLES), present: bool = True,
-                 repair_on_error: bool = True, pools: Pools | None = None):
+                 repair_on_error: bool = True, pools: Pools | None = None, cache: Any = None):
+        """cache: a cache.result_cache.ResultCache, True (make one from settings) or None (off)."""
         self.settings = settings
         self.source = source
         self.llm = llm
         self.pools = pools or Pools(settings)
         self._own_pools = pools is None
         recorder = TraceRecorder(settings)
+        if cache is True:
+            from data_agent.cache.result_cache import ResultCache
+            cache = ResultCache(settings)
+            self._own_cache = True
+        else:
+            self._own_cache = False
+        self.cache = cache or None
         presenter = Presenter(llm) if (present and llm is not None) else None
         self.catalogs = {role: load_catalog(settings, role) for role in roles}
         self.pipelines = {
             role: Pipeline(settings, self.catalogs[role], llm=llm, recorder=recorder, source=source,
-                           pools=self.pools, presenter=presenter,
+                           pools=self.pools, presenter=presenter, cache=self.cache,
                            repair_on_error=repair_on_error and llm is not None)
             for role in roles}
 
@@ -185,6 +193,8 @@ class Service:
         return steps
 
     def close(self) -> None:
+        if self._own_cache and self.cache is not None:
+            self.cache.close()
         if self._own_pools:
             self.pools.close()
 

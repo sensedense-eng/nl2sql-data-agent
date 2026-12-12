@@ -122,3 +122,15 @@ CREATE TABLE IF NOT EXISTS meta.eval_item (
 -- stage 2: per-item details that have no column of their own (BIRD outcome, ex_official / ex_set /
 -- ex_multiset, gold and pred timings and row counts, guard rewrites). Idempotent for existing databases.
 ALTER TABLE meta.eval_item ADD COLUMN IF NOT EXISTS detail jsonb;
+
+-- stage 4 (U3, Q4-4): data version of each business database, part of the result-cache key.
+-- setup_db.py bumps it after every load; scripts/bump_data_version.py after a manual data change.
+CREATE TABLE IF NOT EXISTS meta.data_version (
+    dbname    text PRIMARY KEY,
+    version   int NOT NULL,
+    loaded_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO meta.data_version (dbname, version) VALUES ('olist', 1), ('olist_inj', 1)
+ON CONFLICT (dbname) DO NOTHING;
+ALTER TABLE meta.query_cache ADD COLUMN IF NOT EXISTS dbname text;
+CREATE INDEX IF NOT EXISTS query_cache_expires_idx ON meta.query_cache (expires_at);
