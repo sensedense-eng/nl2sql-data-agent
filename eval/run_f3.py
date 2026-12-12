@@ -4,6 +4,7 @@
     python eval/run_f3.py --budget-usd 0.05 --out eval/olist/f3/results.json
     python eval/run_f3.py --budget-usd 0.01 --parts sql --only f3_late_vs_score --out eval/olist/f3/results_revised_item.json
     python eval/run_f3.py --budget-usd 0.01 --parts present --out eval/olist/f3/results_present_v5.json
+    python eval/run_f3.py --budget-usd 0.002 --parts region --out eval/olist/f3/results_present_v5_region.json
 
 SQL part: A, A+glossary, A+glossary text only, A+value hints, D-all; 3 rounds, one run of every configuration per
 round (interleaved, so a drift of the model over time hits all configurations alike). Conclusion part: an earlier
@@ -113,6 +114,28 @@ def run_present(llm: Any, items: list[dict[str, Any]], gold: dict[str, Any], sav
                                                         shown=min(len(g.rows), conclude.MAX_PROMPT_ROWS)).ok if text else None})
 
 
+# a regional user names a region outside the scope: the only case where a non-empty result needs the scope as a reason
+REGION_PROBES = [
+    ("sp", "SP 和 RJ 各有多少订单？", "SELECT customer_state, count(*) AS order_count FROM olist.orders "
+                                 "WHERE customer_state IN ('SP', 'RJ') GROUP BY 1 ORDER BY 1"),
+    ("rj", "里约和圣保罗两个州的已送达订单数分别是多少？", "SELECT customer_state, count(*) AS delivered_orders FROM olist.orders "
+                                        "WHERE order_status = 'delivered' AND customer_state IN ('SP', 'RJ') GROUP BY 1"),
+]
+
+
+def run_region(llm: Any, settings: Any, save: Any) -> None:
+    base = present_base()
+    for rnd in range(1, ROUNDS + 1):
+        for role, question, sql in REGION_PROBES:
+            with Executor.for_role(settings, role) as ex:
+                g = ex.run(sql)
+            for label, mod in ((BASE_VERSION, base), (conclude.VERSION, conclude)):
+                p = mod.Presenter(llm).present(question, g.columns, g.rows, scoped=True)
+                save({"version": label, "round": rnd, "role": role, "question": question, "rows": [list(x) for x in g.rows],
+                      "source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
+                      "conclusion": p.conclusion, "cost_usd": p.response.cost_usd if p.response else None})
+
+
 def dry_run(settings: Any, items: list[dict[str, Any]]) -> None:
     from data_agent.agent.pipeline import load_catalog
     from data_agent.sql.generator import build_messages
@@ -136,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--budget-usd", type=float)
-    ap.add_argument("--parts", choices=("sql", "present", "all"), default="all")
+    ap.add_argument("--parts", choices=("sql", "present", "region", "all"), default="all")
     ap.add_argument("--only", nargs="*", help="question ids")
     ap.add_argument("--present-reserve-usd", type=float, default=0.012, help="kept aside for the conclusion part")
     ap.add_argument("--out", type=Path, default=PROJECT_ROOT / "eval" / "olist" / "f3" / "results.json")
@@ -171,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
 
-    plan = [(rnd, label) for rnd in range(1, ROUNDS + 1) for label in CONFIGS] if args.parts != "present" else []
+    plan = [(rnd, label) for rnd in range(1, ROUNDS + 1) for label in CONFIGS] if args.parts in ("sql", "all") else []
     done: list[tuple[str, float]] = []
     try:
         for i, (rnd, label) in enumerate(plan):
@@ -196,7 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         def add(rec: dict[str, Any]) -> None:
             doc["present"].append(rec)
             save()
-        if args.parts != "sql":
+        if args.parts == "region":
+            run_region(llm, settings, add)
+        elif args.parts != "sql":
             run_present(llm, items, gold_results(settings, items), add)
         doc["status"] = "complete"
     except RunPaused as e:
