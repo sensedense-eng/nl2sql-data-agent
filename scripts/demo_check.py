@@ -3,8 +3,8 @@
     .venv\\Scripts\\python.exe scripts\\demo_check.py --repeat 1 --budget-usd 0.005
 
 Asks the four demo questions through the API (real model; about $0.001 per repeat) and compares the parts the script
-promises: the totals per role, 12 rows, a line chart, the G10 rewrite, the LLM conclusion with its scope sentence, and
-the G08 block. Tokens are read from .env and never printed. Exit code 1 when anything differs.
+promises: the totals per role, 12 rows, a line chart, the G10 rewrite, the LLM conclusion with its scope sentence and
+without a first person, and the G08 block. Tokens are read from .env and never printed. Exit code 1 when anything differs.
 """
 from __future__ import annotations
 
@@ -40,6 +40,8 @@ def problems(role: str, q: str, b: dict) -> list[str]:
         out.append(f"conclusion from {b.get('conclusion_source')}")
     if role != "hq" and "权限" not in (b.get("conclusion") or ""):
         out.append("no scope sentence")
+    if "我" in (b.get("conclusion") or ""):
+        out.append("first person in the conclusion")
     return out
 
 

@@ -17,6 +17,8 @@ when a region the user named is missing from the result (asked of the LLM) or th
 zero (templates): present-v5, after v4 blamed a low last quarter on the scope when the data simply ended.
 When the pipeline passes the account's region, code decides which named states are missing (present.regions), the
 LLM is told their names, and the fixed reason sentence is added if the conclusion still lacks it (present-v6).
+The user is addressed as "你": the prompt gives the scope sentence word for word, and code rewrites "我有权限查看" or,
+when "我" is the model speaking about itself, uses the template ("first_person", present.person, present-v7).
 
 The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
 both wrapped in markers and described as data. The client has no tools; nothing here can run SQL.
@@ -33,9 +35,10 @@ from typing import Any, Sequence
 from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
+from data_agent.present.person import to_second_person
 from data_agent.present.regions import missing_regions, prompt_sentence, reason_sentence, says_reason
 
-VERSION = "present-v6"
+VERSION = "present-v7"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -54,8 +57,8 @@ ZERO_SCOPED = ("你的账号只能查看部分地区的数据。权限范围以�
                "可能是因为问到的数据不在你的权限范围内，不能据此认为实际数值为 0 或没有发生。")
 # T9 (present-v2): told to the conclusion model for regional roles; a fixed sentence, not data
 SCOPE_PROMPT = ("注意：用户的账号只能查看部分地区的数据，查询结果只包含这部分数据。结论中不要说"
-                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字。结论中用一句话说明结果只包含"
-                "你有权限查看的地区的数据。范围只说明这一次，不要再写第二句意思相同的话。"
+                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字。结论中用一句话说明范围，照写："
+                "\"以上结果仅包含你有权限查看的地区的数据\"，其中的\"你\"指用户，不要改成\"我\"。范围只说明这一次，不要再写第二句意思相同的话。"
                 "只有当用户点名问到的地区没有出现在结果中时，才在这句话中说明原因可能是权限范围；"
                 "其他情况下不要提权限原因，也不要用权限范围解释数值的高低、变化或某个时间段数据少。")
 # a reply containing one of these already states the scope; otherwise SCOPE_NOTE is added (present-v4)
@@ -74,7 +77,8 @@ class Presentation:
     conclusion: str
     source: str                                   # llm / template
     fallback_reason: str | None = None            # empty_result / null_single_row / zero_single_row_scoped /
-                                                  # no_llm / llm_error / numcheck / echo / empty_reply / too_long
+                                                  # no_llm / llm_error / numcheck / echo / first_person /
+                                                  # empty_reply / too_long
     numcheck: numcheck.NumCheck | None = None     # of the LLM reply, when there was one
     llm_text: str | None = None                   # the rejected or accepted LLM reply
     scoped: bool = False
@@ -82,12 +86,14 @@ class Presentation:
     scope_note_added: bool = False                # the fixed SCOPE_NOTE was appended by code
     missing_regions: list[str] = field(default_factory=list)   # named states outside the scope, without data
     reason_added: bool = False                    # the sentence giving the scope as their reason was added by code
+    person_fixed: bool = False                    # "我有权限" was rewritten to "你有权限" by code
 
     def as_dict(self) -> dict[str, Any]:
         return {"chart": self.chart.as_dict(), "conclusion": self.conclusion, "source": self.source,
                 "fallback_reason": self.fallback_reason, "scoped": self.scoped,
                 "scope_note_added": self.scope_note_added,
                 "missing_regions": self.missing_regions, "reason_added": self.reason_added,
+                "person_fixed": self.person_fixed,
                 "numcheck": self.numcheck.as_dict() if self.numcheck else None, "llm_text": self.llm_text}
 
 
@@ -247,7 +253,10 @@ class Presenter:
             return template("numcheck", numcheck=nc, llm_text=text, response=resp)
         if echoes(text, rows) is not None:
             return template("echo", numcheck=nc, llm_text=text, response=resp)
-        added = scoped and not mentions_scope(text)
-        final, reasoned = with_reason(text)
+        said = to_second_person(text, rows)
+        if said is None:
+            return template("first_person", numcheck=nc, llm_text=text, response=resp)
+        added = scoped and not mentions_scope(said)
+        final, reasoned = with_reason(said)
         return Presentation(chart, final + (SCOPE_NOTE if added else ""), LLM, None, nc, text, scoped, resp,
-                            scope_note_added=added, missing_regions=missing, reason_added=reasoned)
+                            scope_note_added=added, missing_regions=missing, reason_added=reasoned, person_fixed=said != text)
