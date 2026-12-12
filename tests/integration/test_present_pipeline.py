@@ -60,7 +60,7 @@ def test_sp_asking_rj_null_aggregate_is_not_zero(settings, catalog):
     assert "没有销售" not in p.conclusion and "权限" in p.conclusion and "不等于 0" in p.conclusion
     steps, events, config = steps_of(r.run_id)
     assert [s for s, _ in steps] == ["generate", "guard", "execute", "chart", "summarize"]
-    assert config["present"]["version"] == "present-v6"
+    assert config["present"]["version"] == "present-v7"
     assert not events
 
 
