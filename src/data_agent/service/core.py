@@ -110,6 +110,16 @@ def recorded_spend(settings: Settings, since: str) -> float:
     return float(row[0]) if row else 0.0
 
 
+def service_llm_or_none(settings: Settings) -> "ServiceLLM | None":
+    """service_llm, or None when no model is configured (e.g. Docker Compose without DEEPSEEK_API_KEY):
+    the services then answer questions with 'model unavailable' and still serve everything else."""
+    from data_agent.config import ConfigError
+    try:
+        return service_llm(settings)
+    except ConfigError:
+        return None
+
+
 def service_llm(settings: Settings) -> ServiceLLM:
     """The model for services (Q4-10: SERVICE_LLM_PROVIDER, default deepseek, thinking off)."""
     from data_agent.llm.client import OpenAICompatClient
@@ -199,5 +209,6 @@ class Service:
             self.pools.close()
 
 
-__all__ = ["Service", "ServiceLLM", "ServiceBudgetExceeded", "BudgetExceeded", "service_llm", "recorded_spend",
+__all__ = ["Service", "ServiceLLM", "ServiceBudgetExceeded", "BudgetExceeded", "service_llm", "service_llm_or_none",
+           "recorded_spend",
            "TRACE_FIELDS"]

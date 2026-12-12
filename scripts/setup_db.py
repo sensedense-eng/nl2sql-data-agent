@@ -32,7 +32,7 @@ from psycopg import sql
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_DIR = ROOT / "db"
-ENV_PATH = ROOT / ".env"
+ENV_PATH = Path(os.environ.get("DATA_AGENT_ENV_FILE") or ROOT / ".env")   # Compose: a volume, not the image
 ENV_EXAMPLE = ROOT / ".env.example"
 
 LOGIN_ROLES = {  # role -> .env key

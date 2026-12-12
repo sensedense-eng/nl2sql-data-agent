@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from data_agent.agent.pipeline import (CANNOT_ANSWER, EMPTY, ERROR, LLM_ERROR, OK, REJECTED, TIMEOUT,
                                        RunResult)
 from data_agent.config import Settings, load_settings
-from data_agent.service.core import BUDGET_MARK, Service, meta_connect, service_llm
+from data_agent.service.core import BUDGET_MARK, Service, meta_connect, service_llm_or_none
 
 MAX_QUESTION_CHARS = 500
 MAX_BODY_BYTES = 8 * 1024
@@ -163,7 +163,7 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if state["service"] is None:
-            state["service"] = Service(settings, source="api", llm=service_llm(settings), cache=True)
+            state["service"] = Service(settings, source="api", llm=service_llm_or_none(settings), cache=True)
         if state["queue"] is None:
             from data_agent.jobs.queue import JobQueue
             state["queue"] = JobQueue(settings)
@@ -213,9 +213,15 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
     async def internal_error(request: Request, exc: Exception):   # no stack trace or message to the caller
         return JSONResponse({"status": "error", "message": MESSAGES["internal"]}, status_code=500)
 
+    def no_model() -> JSONResponse:
+        return JSONResponse({"status": "llm_error", "error_class": "llm_unavailable",
+                             "message": MESSAGES["llm_unavailable"]}, status_code=503)
+
     @app.post("/query")
     def query(body: QueryIn, role: str = Depends(role_of)):
         svc: Service = state["service"]
+        if svc.llm is None:
+            return no_model()
         t0 = time.perf_counter()
         fut = state["workers"].submit(svc.ask, body.question, role)
         try:
@@ -229,6 +235,8 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
 
     @app.post("/jobs", status_code=202)
     def submit_job(body: QueryIn, role: str = Depends(role_of)):
+        if state["service"].llm is None:
+            return no_model()
         job_id = state["queue"].enqueue(role, "api", body.question)
         if job_id is None:
             raise HTTPException(429, detail=MESSAGES["queue_full"])

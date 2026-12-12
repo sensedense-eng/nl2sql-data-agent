@@ -75,3 +75,25 @@ def test_service_llm_budget_counts_recorded_spend():
     with pytest.raises(ServiceBudgetExceeded) as e:
         llm.complete([{"role": "user", "content": "q"}])
     assert isinstance(e.value, LLMError) and BUDGET_MARK in str(e.value)
+
+
+def test_no_model_configured_gives_503_not_500():
+    """Docker Compose without DEEPSEEK_API_KEY: questions answer 'model unavailable'; nothing else breaks."""
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from data_agent.config import Secret, load_settings
+    from data_agent.service.api import create_app
+
+    class NoModelService:
+        llm = None
+        pipelines = {"hq": None}
+
+    s = dataclasses.replace(load_settings(), api_tokens={"hq": Secret("t" * 40)},
+                            service={"API_RATE_PER_MIN": "100"})
+    with TestClient(create_app(NoModelService(), settings=s, queue=object())) as c:
+        h = {"Authorization": "Bearer " + "t" * 40}
+        for path in ("/query", "/jobs"):
+            r = c.post(path, json={"question": "订单数"}, headers=h)
+            assert r.status_code == 503 and r.json()["error_class"] == "llm_unavailable"

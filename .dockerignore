@@ -1,0 +1,17 @@
+# Whitelist: only what the image needs. .env, data/, .venv and .git can never reach the build context.
+*
+!requirements.txt
+!pyproject.toml
+!.env.example
+!src/
+!db/
+!semantic/olist_tables.yaml
+!config/llm_prices.yaml
+!scripts/setup_db.py
+!scripts/make_api_tokens.py
+!scripts/migrate_meta.py
+!scripts/compose_smoke.py
+!eval/security/injection_seed.sql
+!tests/fixtures/olist_mini/
+**/__pycache__
+**/*.pyc

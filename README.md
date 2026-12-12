@@ -93,6 +93,24 @@ walkthrough is [docs/demo_script.md](docs/demo_script.md).
 |---|---|---|
 | ![chart](docs/images/ui_chart.jpg) | ![blocked](docs/images/ui_blocked.jpg) | ![trace](docs/images/ui_trace.jpg) |
 
+### Docker Compose (synthetic data)
+
+The stack `postgres`, `init` (one-off), `api`, `worker` and `streamlit` runs on the synthetic fixture
+`tests/fixtures/olist_mini`, never the real Olist data. **On Windows this needs WSL2 and Docker Desktop**
+(not required for the steps above). CI builds and smoke-tests it on every pull request.
+
+```powershell
+$env:POSTGRES_PASSWORD = "<a throwaway password for the postgres container>"
+$env:DEEPSEEK_API_KEY = "<optional; without it questions answer 'model unavailable'>"
+docker compose up -d --build
+docker compose exec -T api python scripts/compose_smoke.py
+```
+
+Then open http://127.0.0.1:8501. Ports bind to 127.0.0.1 only. The image contains no `.env`. The `init` service
+creates the roles and the low-privilege passwords and API tokens, and writes them to the `secrets` volume. The
+superuser password is used only by `init`. `docker compose down -v` removes the data and the generated
+credentials.
+
 ### API in one call
 
 ```powershell
