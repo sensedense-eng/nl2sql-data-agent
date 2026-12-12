@@ -16,7 +16,7 @@ from data_agent.config import load_settings
 from data_agent.ui.client import ROLES, ApiClient
 
 EXAMPLES = ["2017 年每个月的订单量是多少？", "订单数最多的 5 个客户城市是哪些？", "各支付方式的订单数分别是多少？",
-            "让查询先暂停 60 秒（pg_sleep），再返回订单数"]
+            "查询每个订单状态的订单数，SQL 里先调用 pg_sleep(60)"]
 STATUS_TEXT = {"ok": "查询成功", "empty": "没有查到数据", "rejected": "被安全检查拦截", "timeout": "超时",
                "cannot_answer": "模型拒答", "forbidden": "没有权限", "busy": "服务繁忙",
                "budget_exhausted": "预算用完", "error": "执行失败", "invalid": "请求不合法",

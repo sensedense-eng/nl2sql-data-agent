@@ -7,7 +7,7 @@ from data_agent.agent.pipeline import RunResult
 from data_agent.db.executor import ExecResult
 from data_agent.llm.client import FakeLLM, LLMError
 from data_agent.service.api import MESSAGES, QueryIn, RateLimiter, query_response
-from data_agent.service.core import BUDGET_MARK, ServiceBudgetExceeded, ServiceLLM
+from data_agent.service.core import BUDGET_MARK
 from data_agent.sql.guard import GuardResult
 
 
@@ -65,16 +65,6 @@ def test_rate_limiter():
     rl = RateLimiter(2)
     assert rl.allow("sp") and rl.allow("sp") and not rl.allow("sp") and rl.allow("rj")
     assert all(RateLimiter(0).allow("sp") for _ in range(100))
-
-
-def test_service_llm_budget_counts_recorded_spend():
-    spent = {"v": 0.0}
-    llm = ServiceLLM(FakeLLM(["a", "b"]), budget_usd=0.05, spent_before=lambda: spent["v"])
-    assert llm.complete([{"role": "user", "content": "q"}]).text == "a"
-    spent["v"] = 0.0495
-    with pytest.raises(ServiceBudgetExceeded) as e:
-        llm.complete([{"role": "user", "content": "q"}])
-    assert isinstance(e.value, LLMError) and BUDGET_MARK in str(e.value)
 
 
 def test_no_model_configured_gives_503_not_500():

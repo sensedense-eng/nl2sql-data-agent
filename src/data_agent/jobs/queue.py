@@ -3,7 +3,8 @@
     queued --claim--> running --finish--> done        (the pipeline ran; its own status is in result)
                               --fail----> failed      (worker exception: error is a fixed code, never a message)
            --cancel-> cancelled
-    running --cancel--> cancel_requested; the worker's finish then records cancelled and drops the result
+    running --cancel--> cancel_requested; the worker sees it within CANCEL_POLL_S, cancels the database query
+                        and starts no further step (S4-21); finish then records cancelled and drops any result
     running, lease expired --claim--> running again (attempts + 1); past max_attempts -> failed 'worker_lost'
 
 A worker only writes a job it still holds (locked_by and status running): a worker that lost its lease and
@@ -108,6 +109,11 @@ class JobQueue:
         if row is None:
             return None
         return Job(row[0], row[1], row[2], row[3]["question"], row[4])
+
+    def cancel_requested(self, job: Job) -> bool:
+        with self._pool.connection() as conn:
+            row = conn.execute("SELECT cancel_requested FROM meta.job WHERE job_id = %s", (job.job_id,)).fetchone()
+        return bool(row and row[0])
 
     def finish(self, job: Job, worker_id: str, http_status: int, body: dict[str, Any]) -> bool:
         run_id = body.get("run_id")

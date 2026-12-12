@@ -165,3 +165,32 @@ def test_balance_or_quota_pauses_the_run(status, msg):
     with pytest.raises(QuotaExhausted) as e:
         client_with(handler).complete([{"role": "user", "content": "hi"}])
     assert str(status) in str(e.value) and KEY not in str(e.value)
+
+
+def test_max_tokens_is_sent_and_errors_say_whether_the_call_may_have_been_charged():
+    """Service budget (S4-20): only a call that may have reached the provider keeps its reservation."""
+    seen = []
+    outcomes = [httpx2.Response(200, json=ok_body()), httpx2.Response(500, json={}), httpx2.Response(400, json={}),
+                httpx2.ReadTimeout("slow"), httpx2.ConnectError("refused")]
+
+    def handler(request):
+        seen.append(json.loads(request.read()))
+        o = outcomes[len(seen) - 1]
+        if isinstance(o, Exception):
+            raise o
+        return o
+
+    http = openai.DefaultHttpxClient(transport=httpx2.MockTransport(handler))
+    c = OpenAICompatClient(settings(), http_client=http, timeout_s=5, max_retries=0, max_output_tokens=77)
+    msg = [{"role": "user", "content": "hi"}]
+    c.complete(msg)
+    assert seen[0]["max_tokens"] == 77
+    for retryable, maybe_billed in ((True, False), (False, False), (True, True), (True, False)):
+        with pytest.raises(LLMError) as e:
+            c.complete(msg)
+        assert (e.value.retryable, e.value.maybe_billed) == (retryable, maybe_billed)
+    assert len(seen) == 5
+
+
+def test_max_tokens_is_not_sent_by_default():
+    assert "max_tokens" not in capture()[0]["body"]      # evaluation requests are unchanged

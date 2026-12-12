@@ -5,7 +5,7 @@
     GET  /runs/{id}/trace    whitelisted trace steps, same visibility
     POST /jobs               the same question, answered later by a worker (data_agent.jobs.worker): 202 + job_id
     GET  /jobs/{id}          job status and, when done, the same body as POST /query; only the caller's role
-    POST /jobs/{id}/cancel   cancel a queued job now, or a running one when it finishes (its result is dropped)
+    POST /jobs/{id}/cancel   cancel a queued job, or a running one: its worker cancels the database query
     GET  /health             reachable or not; no versions, hosts or messages
 
 Auth (D10, demo-grade): Authorization: Bearer <token>, one token per role from .env. There is no SQL
@@ -30,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from data_agent.agent.pipeline import (CANNOT_ANSWER, EMPTY, ERROR, LLM_ERROR, OK, REJECTED, TIMEOUT,
+from data_agent.agent.pipeline import (CANCELLED, CANNOT_ANSWER, EMPTY, ERROR, LLM_ERROR, OK, REJECTED, TIMEOUT,
                                        RunResult)
 from data_agent.config import Settings, load_settings
 from data_agent.service.core import BUDGET_MARK, Service, meta_connect, service_llm_or_none
@@ -53,6 +53,7 @@ MESSAGES = {
     "sql_error": "生成的查询执行失败。",
     "cannot_answer": "模型认为无法用现有数据回答这个问题。",
     "internal": "服务内部错误。",
+    "cancelled": "请求已取消。",
     "queue_full": "排队中的任务过多，请稍后再试。",
 }
 
@@ -131,6 +132,9 @@ def query_response(r: RunResult, latency_ms: int) -> tuple[int, dict[str, Any]]:
         body["error_class"] = "timeout"
         body["message"] = MESSAGES["timeout_statement"]
         return 504, body
+    if status == CANCELLED:
+        body["message"] = MESSAGES["cancelled"]
+        return 409, body
     if status == LLM_ERROR:
         if BUDGET_MARK in (r.message or ""):
             body["status"], body["message"] = "budget_exhausted", MESSAGES["budget"]

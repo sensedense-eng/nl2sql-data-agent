@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS meta.query_run (
     role                text NOT NULL,
     question            text,
     config              jsonb,
-    status              text NOT NULL,   -- ok / empty / rejected / error / timeout
+    status              text NOT NULL,   -- ok / empty / rejected / error / timeout / cancelled
     final_sql           text,
     row_count           int,
     attempts            int NOT NULL DEFAULT 0,
@@ -149,3 +149,25 @@ ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS cancel_requested boolean NOT NULL 
 ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS http_status int;
 ALTER TABLE meta.job ADD COLUMN IF NOT EXISTS result jsonb;
 CREATE INDEX IF NOT EXISTS job_lease_idx ON meta.job (lease_until) WHERE status = 'running';
+
+-- stage 4 (S4-20): service budget ledger, one row per model call of the API, the worker and the MCP server.
+-- reserved (upper bound, written before the call) -> settled (cost_usd) | unknown (the reservation stays as the cost).
+CREATE TABLE IF NOT EXISTS meta.llm_spend (
+    call_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    source       text NOT NULL,          -- api / mcp
+    model        text,
+    status       text NOT NULL CHECK (status IN ('reserved', 'settled', 'unknown')),
+    reserved_usd numeric NOT NULL CHECK (reserved_usd >= 0),
+    cost_usd     numeric CHECK (cost_usd >= 0),
+    settled_at   timestamptz,
+    CHECK ((status = 'settled') = (cost_usd IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS llm_spend_created_idx ON meta.llm_spend (created_at);
+-- Calls made before the ledger existed: taken from the traces, once, while the ledger is still empty.
+INSERT INTO meta.llm_spend (created_at, source, model, status, reserved_usd, cost_usd, settled_at)
+SELECT r.created_at, r.source, r.config->>'llm_model', 'settled', (s.output->>'cost_usd')::numeric,
+       (s.output->>'cost_usd')::numeric, r.created_at
+FROM meta.trace_step s JOIN meta.query_run r USING (run_id)
+WHERE r.source IN ('api', 'mcp') AND jsonb_typeof(s.output->'cost_usd') = 'number'
+  AND NOT EXISTS (SELECT 1 FROM meta.llm_spend);

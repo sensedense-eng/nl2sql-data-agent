@@ -78,6 +78,7 @@ class RunTrace:
     completion_tokens: int | None = None
     error_code: str | None = None
     eval_run_id: uuid.UUID | None = None
+    cancel: Any = None                 # db.cancel.CancelToken, not recorded
     _t0: float = field(default_factory=time.perf_counter)
 
     def step(self, step_type: str, *, input: Any = None, output: Any = None, error: str | None = None,

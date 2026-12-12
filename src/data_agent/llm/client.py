@@ -19,7 +19,14 @@ from data_agent.config import Settings
 
 
 class LLMError(Exception):
-    """LLM call failed. The message never contains the API key."""
+    """LLM call failed. The message never contains the API key.
+
+    retryable: connection error, timeout, 5xx. maybe_billed: no answer came back after the request may have been
+    sent, so the provider may have charged for it (an HTTP error status or a refused connection is not charged)."""
+
+    def __init__(self, *args: object, retryable: bool = False, maybe_billed: bool = False):
+        super().__init__(*args)
+        self.retryable, self.maybe_billed = retryable, maybe_billed
 
 
 class RunPaused(Exception):
@@ -78,7 +85,9 @@ def thinking_options(provider: str, level: str) -> dict[str, Any]:
 
 class OpenAICompatClient:
     def __init__(self, settings: Settings, *, provider: str | None = None, http_client: Any = None,
-                 timeout_s: float = 60.0, max_retries: int = 1):
+                 timeout_s: float = 60.0, max_retries: int = 1,
+                 max_output_tokens: int | None = None):
+        """max_output_tokens: sent as max_tokens when given (services: it bounds the cost of a call, S4-20)."""
         from openai import OpenAI
 
         cfg = settings.llm(provider)
@@ -88,6 +97,7 @@ class OpenAICompatClient:
         self.thinking = cfg.thinking
         self.base_url = cfg.base_url
         self.temperature = cfg.temperature  # None: not sent (provider ignores / deprecates it)
+        self.max_output_tokens = max_output_tokens
         self._client = OpenAI(
             api_key=self._secret,
             base_url=cfg.base_url,
@@ -102,6 +112,8 @@ class OpenAICompatClient:
     def complete(self, messages: list[dict[str, str]]) -> LLMResponse:
         t0 = time.perf_counter()
         sampling = {} if self.temperature is None else {"temperature": self.temperature}
+        if self.max_output_tokens is not None:
+            sampling["max_tokens"] = self.max_output_tokens
         try:
             resp = self._client.chat.completions.create(
                 model=self.model,
@@ -113,7 +125,11 @@ class OpenAICompatClient:
             status = getattr(e, "status_code", None)
             if status in (402, 429):    # after the SDK's retries: balance or quota, the run pauses
                 raise QuotaExhausted(self._scrub(f"HTTP {status}: {type(e).__name__}: {e}"[:500])) from None
-            raise LLMError(self._scrub(f"{type(e).__name__}: {e}")) from None
+            from openai import APIConnectionError
+            refused = type(e.__cause__).__name__ in {"ConnectError", "ConnectTimeout"}   # never sent (httpx classes)
+            raise LLMError(self._scrub(f"{type(e).__name__}: {e}"),
+                           retryable=isinstance(e, APIConnectionError) or (status or 0) >= 500,
+                           maybe_billed=status is None and not refused) from None
         latency = int((time.perf_counter() - t0) * 1000)
         choice = resp.choices[0] if resp.choices else None
         usage = getattr(resp, "usage", None)
