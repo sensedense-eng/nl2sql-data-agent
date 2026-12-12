@@ -10,7 +10,9 @@ Paths, in order:
                                        ECHO_CHARS or more consecutive characters of a long text cell -> template
                                        ("echo": free text in the data, e.g. a review, may carry injected content)
 Templates never repeat text cells longer than SHORT_TEXT characters ("（长文本，见表格）").
-For a regional role (sp, rj) every conclusion ends with a fixed scope note added here, not by the LLM.
+For a regional role (sp, rj) the conclusion states the data scope exactly once: the LLM is asked to say it
+(SCOPE_PROMPT); if its accepted reply does not (mentions_scope), the fixed SCOPE_NOTE is added here.
+Template conclusions always carry the fixed note (present-v4, stage 4 polish).
 
 The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
 both wrapped in markers and described as data. The client has no tools; nothing here can run SQL.
@@ -28,7 +30,7 @@ from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
 
-VERSION = "present-v3"
+VERSION = "present-v4"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -47,8 +49,15 @@ ZERO_SCOPED = ("你的账号只能查看部分地区的数据。权限范围以�
                "可能是因为问到的数据不在你的权限范围内，不能据此认为实际数值为 0 或没有发生。")
 # T9 (present-v2): told to the conclusion model for regional roles; a fixed sentence, not data
 SCOPE_PROMPT = ("注意：用户的账号只能查看部分地区的数据，查询结果只包含这部分数据。结论中不要说"
-                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字；如果结果中没有问到的地区，"
-                "要说明这可能是权限范围所致。")
+                "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字。结论中用一句话说明结果只包含"
+                "你有权限查看的地区的数据；如果结果中没有问到的地区，就在同一句中说明这可能是权限范围所致。"
+                "范围只说明这一次，不要再写第二句意思相同的话。")
+# a reply containing one of these already states the scope; otherwise SCOPE_NOTE is added (present-v4)
+SCOPE_MARKERS = ("权限", "部分地区")
+
+
+def mentions_scope(text: str) -> bool:
+    return any(m in text for m in SCOPE_MARKERS)
 
 LLM, TEMPLATE = "llm", "template"
 
@@ -64,10 +73,12 @@ class Presentation:
     llm_text: str | None = None                   # the rejected or accepted LLM reply
     scoped: bool = False
     response: LLMResponse | None = field(default=None, repr=False)
+    scope_note_added: bool = False                # the fixed SCOPE_NOTE was appended by code
 
     def as_dict(self) -> dict[str, Any]:
         return {"chart": self.chart.as_dict(), "conclusion": self.conclusion, "source": self.source,
                 "fallback_reason": self.fallback_reason, "scoped": self.scoped,
+                "scope_note_added": self.scope_note_added,
                 "numcheck": self.numcheck.as_dict() if self.numcheck else None, "llm_text": self.llm_text}
 
 
@@ -187,9 +198,10 @@ class Presenter:
         def template(reason: str, **kw: Any) -> Presentation:
             text = template_conclusion(columns, rows, scoped=scoped)
             special = len(rows) == 1 and (any(v is None for v in rows[0]) or zero_single_row(rows))
-            if scoped and rows and not special:
+            added = scoped and bool(rows) and not special
+            if added:
                 text += SCOPE_NOTE
-            return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, **kw)
+            return Presentation(chart, text, TEMPLATE, reason, scoped=scoped, scope_note_added=added, **kw)
 
         if not rows:
             return template("empty_result")
@@ -213,4 +225,6 @@ class Presenter:
             return template("numcheck", numcheck=nc, llm_text=text, response=resp)
         if echoes(text, rows) is not None:
             return template("echo", numcheck=nc, llm_text=text, response=resp)
-        return Presentation(chart, text + (SCOPE_NOTE if scoped else ""), LLM, None, nc, text, scoped, resp)
+        added = scoped and not mentions_scope(text)
+        return Presentation(chart, text + (SCOPE_NOTE if added else ""), LLM, None, nc, text, scoped, resp,
+                            scope_note_added=added)
