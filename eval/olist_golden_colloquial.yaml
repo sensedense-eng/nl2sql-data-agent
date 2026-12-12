@@ -1,8 +1,9 @@
-# Olist golden questions, colloquial version (F3) -- DRAFT, NOT SIGNED.
+# Olist golden questions, colloquial version (F3) -- SIGNED 2026-12-12 by sensedense-eng (15 items).
 # Questions use business wording only; the metric definitions live in semantic/glossary.yaml (L38).
 # gold_sql (and naive_sql) are copied verbatim from the signed item named in based_on, so each answer equals
-# the explicit version's answer. Generated 2026-12-11; check with:
-#   .venv\Scripts\python.exe eval\check_golden_draft.py --file eval\olist_golden_colloquial_draft.yaml
+# the explicit version's answer (checked by tests/unit/test_golden_colloquial.py). Changing an item means re-signing it.
+# Main metric: lenient comparison (data_agent.evaluation.lenient); strict EX is recorded as well. Re-execute with:
+#   .venv\Scripts\python.exe eval\check_golden_draft.py --file eval\olist_golden_colloquial.yaml
 
 items:
   - id: f3_geo_state_location
@@ -38,8 +39,8 @@ items:
         JOIN olist.geolocation g ON g.geolocation_zip_code_prefix = c.customer_zip_code_prefix
        GROUP BY c.customer_state
        ORDER BY order_count DESC, c.customer_state
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_orders_with_review
     based_on: trap_review_count_grain
@@ -53,8 +54,8 @@ items:
     naive_sql: |
       SELECT count(*) AS orders_with_review
         FROM olist.order_reviews
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_category_sales
     based_on: trap_category_translation_left_join
@@ -78,8 +79,8 @@ items:
         JOIN olist.product_category_name_translation t USING (product_category_name)
        GROUP BY 1
        ORDER BY revenue DESC, category
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_top10_categories
     based_on: g03_top10_categories_by_orders
@@ -104,8 +105,8 @@ items:
        GROUP BY 1
        ORDER BY order_count DESC, category
        LIMIT 10
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_score_distribution
     based_on: g09_review_score_distribution
@@ -126,8 +127,8 @@ items:
         FROM olist.order_reviews
        GROUP BY review_score
        ORDER BY review_score
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_repeat_customers
     based_on: g14_repeat_customers
@@ -145,8 +146,8 @@ items:
     naive_sql: |
       SELECT count(*) AS repeat_customers
         FROM (SELECT customer_id FROM olist.orders GROUP BY customer_id HAVING count(*) >= 2) x
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_monthly_orders_2017
     based_on: g01_monthly_orders_2017
@@ -159,8 +160,8 @@ items:
        WHERE order_purchase_timestamp >= '2017-01-01' AND order_purchase_timestamp < '2018-01-01'
        GROUP BY 1
        ORDER BY 1
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_gmv_2018h1
     based_on: g02_monthly_delivered_revenue_2018h1
@@ -175,8 +176,8 @@ items:
          AND o.order_purchase_timestamp >= '2018-01-01' AND o.order_purchase_timestamp < '2018-07-01'
        GROUP BY 1
        ORDER BY 1
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_top5_sellers
     based_on: g04_top5_sellers_by_revenue
@@ -190,8 +191,8 @@ items:
        GROUP BY i.seller_id, s.seller_state
        ORDER BY revenue DESC, i.seller_id
        LIMIT 5
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_delivery_days
     based_on: g05_avg_delivery_days
@@ -203,8 +204,8 @@ items:
              AS avg_delivery_days
         FROM olist.orders
        WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_late_rate_by_state
     based_on: g06_late_rate_by_state
@@ -221,8 +222,8 @@ items:
        WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
        GROUP BY customer_state
        ORDER BY late_rate DESC, customer_state
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_late_vs_score
     based_on: g10_score_late_vs_on_time
@@ -241,8 +242,8 @@ items:
        WHERE o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL
        GROUP BY 1
        ORDER BY 1
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_sp_quarterly_2018
     based_on: g11_sp_orders_by_quarter_2018
@@ -255,8 +256,8 @@ items:
        WHERE order_purchase_timestamp >= '2018-01-01' AND order_purchase_timestamp < '2019-01-01'
        GROUP BY 1
        ORDER BY 1
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_rj_top10_cities
     based_on: g12_rj_top10_cities
@@ -270,8 +271,8 @@ items:
        GROUP BY c.customer_city
        ORDER BY order_count DESC, c.customer_city
        LIMIT 10
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"
 
   - id: f3_sp_avg_ticket
     based_on: g13_sp_avg_order_value_delivered
@@ -284,5 +285,5 @@ items:
         FROM olist.orders o
         JOIN p USING (order_id)
        WHERE o.order_status = 'delivered'
-    reviewed_by: null
-    reviewed_on: null
+    reviewed_by: sensedense-eng
+    reviewed_on: "2026-12-12"

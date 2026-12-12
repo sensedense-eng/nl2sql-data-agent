@@ -1,7 +1,7 @@
-# Olist business glossary: terms and metric definitions (DRAFT for F3, 2026-12-11; not signed).
+# Olist business glossary: terms and metric definitions (F3; signed 2026-12-12 by sensedense-eng).
 # Used by configuration "A + 术语表": the definitions of the terms a question uses are added to the SQL prompt.
 # Each definition is the same metric as the signed explicit golden set (eval/olist_golden.yaml): `source` names the
-# item whose question states it. The colloquial questions (eval/olist_golden_colloquial_draft.yaml) do not state
+# item whose question states it. The colloquial questions (eval/olist_golden_colloquial.yaml) do not state
 # these definitions; this file is where the model can find them.
 # aliases: other words people use for the term (matched against the question).
 

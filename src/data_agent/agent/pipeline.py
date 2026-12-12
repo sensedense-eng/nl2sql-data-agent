@@ -5,7 +5,8 @@ BIRD evaluation (stage 2, T7) runs the same code with three injections: an Engli
 (Executor.for_bird: bird_ro on database bird). With a fixed executor the role is only a trace label.
 
 Stage 3 adds, each off by default so configuration A is unchanged: column value hints (A+V), few-shot
-examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair).
+examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair). F3 adds the business glossary
+(schema.glossary), off by default in the same way.
 Presentation (T8, present.*): with a Presenter, an ok or empty result gets a chart choice and a checked
 text conclusion (trace steps chart / summarize / numcheck); the presenter sees only question and rows.
 """
@@ -25,6 +26,7 @@ from data_agent.db.executor import ExecResult, Executor
 from data_agent.llm.client import LLMClient, LLMError
 from data_agent.present.conclude import Presentation, Presenter
 from data_agent.schema.catalog import Catalog, build_catalog
+from data_agent.schema.glossary import Glossary
 from data_agent.sql import generator
 from data_agent.sql.guard import SECURITY, GuardPolicy, GuardResult, check
 from data_agent.trace.recorder import MAX_ROWS_IN_TRACE, RunTrace, TraceRecorder
@@ -81,7 +83,7 @@ class Pipeline:
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
                  max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
                  dbname: str = "olist", schema_retriever: Any | None = None, pools: Any | None = None,
-                 cache: Any | None = None):
+                 cache: Any | None = None, glossary: Glossary | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -102,6 +104,7 @@ class Pipeline:
         self.prompts = prompts
         self.value_hints = value_hints   # configuration A+V; None = configuration A
         self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
+        self.glossary = glossary         # F3 configuration A + glossary; None = configuration A
         self._schema_text = catalog.render()
         self.presenter = presenter
         if dbname not in OLIST_DATABASES:
@@ -145,6 +148,7 @@ class Pipeline:
                 "retrieval": self.schema_retriever.config() if self.schema_retriever is not None else False,
                 "fewshot": self.fewshot.config() if self.fewshot else False,
                 "value_hints": self.value_hints.config() if self.value_hints else False,
+                "glossary": self.glossary.config() if self.glossary else False,
                 "repair_on_error": self.repair_on_error, "repair_on_empty": self.repair_on_empty,
                 **({"repair": {"version": rp.VERSION, "max_repairs": self.max_repairs}}
                    if self.repair_on_error or self.repair_on_empty else {}),
@@ -167,7 +171,8 @@ class Pipeline:
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
         hints = ""
-        blocks: list[str] = []
+        # first: the same text for every question, so it extends the cached prompt prefix
+        blocks: list[str] = [self.glossary.block()] if self.glossary is not None else []
         if self.fewshot is not None:
             t = time.perf_counter()
             fs = self.fewshot.examples(question, evidence)
