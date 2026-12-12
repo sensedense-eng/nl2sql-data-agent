@@ -23,6 +23,7 @@ from data_agent.db.pool import Pools
 from data_agent.llm.budget import BudgetExceeded, Usage, billed_tokens, load_prices, price_for
 from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present.conclude import Presenter
+from data_agent.schema.glossary import load_glossary
 from data_agent.trace.recorder import TraceRecorder
 
 DEFAULT_BUDGET_USD = 0.05
@@ -138,8 +139,10 @@ class Service:
 
     def __init__(self, settings: Settings, *, source: str, llm: LLMClient | None,
                  roles: tuple[str, ...] = tuple(APP_ROLES), present: bool = True,
-                 repair_on_error: bool = True, pools: Pools | None = None, cache: Any = None):
-        """cache: a cache.result_cache.ResultCache, True (make one from settings) or None (off)."""
+                 repair_on_error: bool = True, pools: Pools | None = None, cache: Any = None,
+                 glossary: bool = True):
+        """glossary: the business glossary, text definitions only, in the SQL prompt (S4-15).
+        cache: a cache.result_cache.ResultCache, True (make one from settings) or None (off)."""
         self.settings = settings
         self.source = source
         self.llm = llm
@@ -155,9 +158,10 @@ class Service:
         self.cache = cache or None
         presenter = Presenter(llm) if (present and llm is not None) else None
         self.catalogs = {role: load_catalog(settings, role) for role in roles}
+        terms = load_glossary(with_sql=False) if glossary else None
         self.pipelines = {
             role: Pipeline(settings, self.catalogs[role], llm=llm, recorder=recorder, source=source,
-                           pools=self.pools, presenter=presenter, cache=self.cache,
+                           pools=self.pools, presenter=presenter, cache=self.cache, glossary=terms,
                            repair_on_error=repair_on_error and llm is not None)
             for role in roles}
 

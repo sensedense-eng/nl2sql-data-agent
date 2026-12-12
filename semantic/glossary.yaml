@@ -1,5 +1,6 @@
 # Olist business glossary: terms and metric definitions (F3; signed 2026-12-12 by sensedense-eng).
-# Used by configuration "A + 术语表": the definitions of the terms a question uses are added to the SQL prompt.
+# 订单评分 revised and re-signed the same day: only orders with a review count.
+# Used by the API, MCP and CLI (definitions only, without `sql`) and by configuration "A + 术语表": the definitions of the terms a question uses are added to the SQL prompt.
 # Each definition is the same metric as the signed explicit golden set (eval/olist_golden.yaml): `source` names the
 # item whose question states it. The colloquial questions (eval/olist_golden_colloquial.yaml) do not state
 # these definitions; this file is where the model can find them.
@@ -90,7 +91,7 @@ terms:
 
   - term: 订单评分
     aliases: [平均评分, 平均分, 评分]
-    definition: 一个订单有多条评价时，先取该订单评价分数的平均作为订单评分，再对订单取平均；保留 2 位小数。
+    definition: 只统计有评价的订单（订单数也只数有评价的订单）。一个订单有多条评价时，先取该订单评价分数的平均作为订单评分，再对订单取平均；保留 2 位小数。
     sql: WITH r AS (SELECT order_id, avg(review_score) AS score FROM olist.order_reviews GROUP BY order_id)
     source: g10_score_late_vs_on_time
 

@@ -121,3 +121,38 @@ def test_iso_datetime_is_a_date_not_an_identifier():
     r = check("最新一条在 2018-08-31T00:00:00，共 4 条", [(dt.datetime(2018, 8, 31), 4)])
     assert r.ok and r.identifiers == []
     assert not check("最新一条在 2019-01-02T00:00:00", [(dt.datetime(2018, 8, 31), 4)]).ok
+
+
+# ------------------------------------------------------------------------------- present-v5: ranks and rows shown
+RANKED = [("bed_bath_table", 9417), ("health_beauty", 8836), ("sports_leisure", 7720), ("auto", 3897)]
+
+
+def test_ranks_come_from_the_row_order():
+    for text in ("第 1 名是 bed_bath_table", "第2位为 8836", "auto 排名第 4", "第 2 至第 4 名依次为", "第 2 到 4 名", "第2-4位"):
+        assert check(text, RANKED).ok, text
+
+
+def test_rank_beyond_the_rows_fails():
+    for text in ("第 5 名是 x", "第 2 至第 10 名依次为", "第 0 名", "排第 99"):
+        assert not check(text, RANKED).ok, text
+
+
+def test_no_ranks_when_no_number_column_is_sorted():
+    assert not check("第 1 名是 a", [("a", 5), ("b", 9), ("c", 7)]).ok
+    assert not check("第 3 名是 c", [("a", 5), ("b", 5), ("c", 5), ("d", 5)]).ok
+    assert not check("第 2 名是 b", [("a", None), ("b", 4), ("c", 8)]).ok
+
+
+def test_rank_words_do_not_cover_other_numbers():
+    assert not check("第 1 名是 a，为 12345", RANKED).ok
+    assert not check("第 2 季度最高", RANKED).ok
+    assert not check("前 2 个品类", RANKED).ok
+
+
+def test_rows_shown_only_in_that_wording():
+    rows = [(f"c{i}", 1000 - i) for i in range(74)]
+    for text in ("共 74 行，此处仅列出前 30 行", "只显示 30 条", "以下展示了 30 行"):
+        assert check(text, rows, shown=30).ok, text
+        assert not check(text, rows).ok, text
+    assert not check("销售额为 30", rows, shown=30).ok
+    assert not check("仅列出前 20 行", rows, shown=30).ok

@@ -157,10 +157,20 @@ def test_score_labels():
     gold = [("a", D("1.25")), ("b", D("2.50"))]
 
     def label(pred):
-        return score(gold, pred, ["a", "b"], q, strict=compare(gold, pred).ex_set).as_dict()
+        return score(gold, pred, ["a", "b"], q, order_matters=True, strict=compare(gold, pred).ex_set).as_dict()
 
-    assert label(gold) == {"lenient": True, "error_type": "right", "why": []}
+    assert label(gold) == {"lenient": True, "error_type": "right", "why": [], "lenient_gold_order": True}
     assert label([(D("1.2468"), "a"), (D("2.5"), "b")])["error_type"] == "format"
-    # strict EX ignores row order, the lenient metric does not when gold has ORDER BY
-    assert label(gold[::-1]) == {"lenient": False, "error_type": "output_form", "why": ["row_order"]}
+    # strict EX ignores row order, the lenient metric does not when the question asks for a ranking
+    assert label(gold[::-1]) == {"lenient": False, "error_type": "output_form", "why": ["row_order"],
+                                 "lenient_gold_order": False}
     assert label([("a", 1), ("b", 2)])["error_type"] == "logic"
+
+
+def test_row_order_is_free_when_the_question_does_not_ask_for_one():
+    """The first rule (order counts whenever gold has ORDER BY) stays visible as lenient_gold_order."""
+    gold = [("a", 2), ("b", 1)]
+    q = "SELECT a, b FROM t ORDER BY b DESC"
+    d = score(gold, gold[::-1], ["a", "b"], q, order_matters=False, strict=True).as_dict()
+    assert d == {"lenient": True, "error_type": "right", "why": [], "lenient_gold_order": False}
+    assert not score(gold, [("a", 1), ("b", 2)], ["a", "b"], q, order_matters=False, strict=False).correct

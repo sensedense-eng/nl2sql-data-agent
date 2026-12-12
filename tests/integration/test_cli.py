@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import connect
+
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +37,15 @@ def test_ask_json_ok(tmp_path):
     assert d["status"] == "ok" and d["columns"] == ["n"] and d["trace_error"] is None
     _, hq_out, _ = cli("run-sql", "SELECT count(*) AS n FROM olist.orders", "--role", "hq", "--json")
     assert 0 < d["rows"][0][0] < json.loads(hq_out)["rows"][0][0]  # RJ sees only its own orders
+
+
+def test_ask_uses_the_text_only_glossary(tmp_path):
+    _, out, _ = cli("ask", "订单数？", "--role", "hq", "--json", tmp_path=tmp_path,
+                    replies=["```sql\nSELECT count(*) AS n FROM olist.orders\n```"])
+    with connect("meta_rw", dbname="agent_meta") as conn:
+        config = conn.execute("SELECT config FROM meta.query_run WHERE run_id = %s",
+                              (json.loads(out)["run_id"],)).fetchone()[0]
+    assert config["glossary"]["with_sql"] is False
 
 
 def test_ask_human_table_and_show_sql(tmp_path):

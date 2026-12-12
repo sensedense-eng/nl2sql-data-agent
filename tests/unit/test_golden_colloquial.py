@@ -42,8 +42,11 @@ def test_gold_passes_the_guard_and_glossary_covers_the_item(item):
     assert set(item["glossary_terms"]) <= {t["term"] for t in GLOSSARY["terms"]}
 
 
-def test_row_order_rule_per_item():
-    """Single-row golds need no ORDER BY; every other gold has one, so its row order counts."""
+def test_row_order_counts_only_when_the_question_asks_for_a_ranking():
+    marked = {it["id"] for it in ITEMS if it.get("order_matters")}
+    assert marked == {it["id"] for it in ITEMS if re.search(r"最.{1,2}的? ?\d+ 个", it["question"])}
+    assert marked == {"f3_top10_categories", "f3_top5_sellers", "f3_rj_top10_cities"}
+    # the first rule: every multi-row gold has an ORDER BY
     assert {it["id"] for it in ITEMS if not has_order_by(it["gold_sql"])} == {
         "f3_orders_with_review", "f3_repeat_customers", "f3_delivery_days", "f3_sp_avg_ticket"}
 

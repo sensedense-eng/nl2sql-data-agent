@@ -1,11 +1,14 @@
-"""F3 evaluation: the colloquial golden set under five configurations, then the two conclusion wordings.
+"""F3 evaluation: the colloquial golden set under five configurations, then two versions of the conclusions.
 
     python eval/run_f3.py --dry-run                       # prompt sizes and cost estimate, no LLM call
     python eval/run_f3.py --budget-usd 0.05 --out eval/olist/f3/results.json
+    python eval/run_f3.py --budget-usd 0.01 --parts sql --only f3_late_vs_score --out eval/olist/f3/results_revised_item.json
+    python eval/run_f3.py --budget-usd 0.01 --parts present --out eval/olist/f3/results_present_v5.json
 
 SQL part: A, A+glossary, A+glossary text only, A+value hints, D-all; 3 rounds, one run of every configuration per
-round (interleaved, so a drift of the model over time hits all configurations alike). Conclusion part: present-v2
-(code and prompts of commit V2_COMMIT) and the current version write conclusions for the same gold results, 3 times.
+round (interleaved, so a drift of the model over time hits all configurations alike). Conclusion part: an earlier
+version (code and prompts of commit BASE_COMMIT) and the current one write conclusions for the same gold results,
+3 times. results.json was made at a768970, where the earlier version was present-v2 and the current one present-v4.
 One budget covers everything. Before every run the rest is projected from the spend so far; a projection above the
 budget stops the evaluation (exit 3) and keeps what is done. DeepSeek, thinking off, off-peak only, cache off.
 """
@@ -30,7 +33,7 @@ from data_agent.schema.glossary import load_glossary
 from data_agent.values import olist as ov
 
 ROUNDS = 3
-V2_COMMIT = "a263377"        # present-v2: its last commit before present-v3
+BASE_VERSION, BASE_COMMIT = "present-v4", "3d7e492"      # main before F3
 CONFIGS: dict[str, dict[str, Any]] = {
     "A": {},
     "A+glossary": {"glossary": "full"},
@@ -49,10 +52,10 @@ def run_kwargs(spec: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def present_v2() -> types.ModuleType:
-    """conclude.py and numcheck.py of V2_COMMIT with that commit's prompts, as separate modules."""
+def present_base() -> types.ModuleType:
+    """conclude.py and numcheck.py of BASE_COMMIT with that commit's prompts, as separate modules."""
     def show(path: str) -> str:
-        return subprocess.run(["git", "show", f"{V2_COMMIT}:{path}"], cwd=PROJECT_ROOT, capture_output=True,
+        return subprocess.run(["git", "show", f"{BASE_COMMIT}:{path}"], cwd=PROJECT_ROOT, capture_output=True,
                               check=True).stdout.decode("utf-8").replace("\r\n", "\n")
 
     def load(name: str, source: str) -> types.ModuleType:
@@ -61,12 +64,12 @@ def present_v2() -> types.ModuleType:
         exec(compile(source, name, "exec"), mod.__dict__)
         return mod
 
-    load("f3_numcheck_v2", show("src/data_agent/present/numcheck.py"))
+    load("f3_numcheck_base", show("src/data_agent/present/numcheck.py"))
     source = show("src/data_agent/present/conclude.py")
     line = "from data_agent.present import numcheck\n"
     assert source.count(line) == 1
-    mod = load("f3_conclude_v2", source.replace(line, "import f3_numcheck_v2 as numcheck\n"))
-    assert mod.VERSION == "present-v2"
+    mod = load("f3_conclude_base", source.replace(line, "import f3_numcheck_base as numcheck\n"))
+    assert mod.VERSION == BASE_VERSION
     mod._prompt = lambda name: show(f"src/data_agent/llm/prompts/{name}")      # type: ignore[attr-defined]
     return mod
 
@@ -92,21 +95,22 @@ def gold_results(settings: Any, items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def run_present(llm: Any, items: list[dict[str, Any]], gold: dict[str, Any], save: Any) -> None:
-    v2 = present_v2()
-    import f3_numcheck_v2
+    base = present_base()
+    import f3_numcheck_base
     for rnd in range(1, ROUNDS + 1):
         for it in items:
             g = gold[it["id"]]
             scoped = ROLE_OF_ACCOUNT[it["role"]] != "hq"
-            for label, mod in (("present-v2", v2), (conclude.VERSION, conclude)):
+            for label, mod in ((BASE_VERSION, base), (conclude.VERSION, conclude)):
                 p = mod.Presenter(llm).present(it["question"], g.columns, g.rows, scoped=scoped)
                 text = p.llm_text
                 save({"version": label, "round": rnd, "id": it["id"], "scoped": scoped, "source": p.source,
                       "fallback_reason": p.fallback_reason, "llm_text": text, "conclusion": p.conclusion,
                       "cost_usd": p.response.cost_usd if p.response else None,
                       # the same reply under both number checks: separates the wording from the check
-                      "numcheck_v2_ok": f3_numcheck_v2.check(text, g.rows).ok if text else None,
-                      "numcheck_now_ok": numcheck.check(text, g.rows, question=it["question"]).ok if text else None})
+                      "numcheck_base_ok": f3_numcheck_base.check(text, g.rows, question=it["question"]).ok if text else None,
+                      "numcheck_now_ok": numcheck.check(text, g.rows, question=it["question"],
+                                                        shown=min(len(g.rows), conclude.MAX_PROMPT_ROWS)).ok if text else None})
 
 
 def dry_run(settings: Any, items: list[dict[str, Any]]) -> None:
@@ -132,11 +136,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--budget-usd", type=float)
+    ap.add_argument("--parts", choices=("sql", "present", "all"), default="all")
+    ap.add_argument("--only", nargs="*", help="question ids")
     ap.add_argument("--present-reserve-usd", type=float, default=0.012, help="kept aside for the conclusion part")
     ap.add_argument("--out", type=Path, default=PROJECT_ROOT / "eval" / "olist" / "f3" / "results.json")
     args = ap.parse_args(argv)
     settings = load_settings()
     items, sha = load_items(path=COLLOQUIAL_PATH)
+    items = [it for it in items if not args.only or it["id"] in args.only]
+    if args.parts == "sql":
+        args.present_reserve_usd = 0.0
     if args.dry_run:
         dry_run(settings, items)
         return 0
@@ -162,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
 
-    plan = [(rnd, label) for rnd in range(1, ROUNDS + 1) for label in CONFIGS]
+    plan = [(rnd, label) for rnd in range(1, ROUNDS + 1) for label in CONFIGS] if args.parts != "present" else []
     done: list[tuple[str, float]] = []
     try:
         for i, (rnd, label) in enumerate(plan):
@@ -174,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(doc["status"])
                 return 3
             run = run_golden(settings, llm, path=COLLOQUIAL_PATH, lenient=True, config_name=f"f3-{label}",
+                             only=set(args.only) if args.only else None,
                              repeat_index=rnd, extra_config={**extra, "f3": label}, **run_kwargs(CONFIGS[label]))
             cost = llm.usage.cost_usd - spent
             done.append((label, cost))
@@ -186,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         def add(rec: dict[str, Any]) -> None:
             doc["present"].append(rec)
             save()
-        run_present(llm, items, gold_results(settings, items), add)
+        if args.parts != "sql":
+            run_present(llm, items, gold_results(settings, items), add)
         doc["status"] = "complete"
     except RunPaused as e:
         doc["status"] = f"paused: {e}"

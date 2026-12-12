@@ -2,7 +2,8 @@
 
 The whole glossary is added after the schema, not a retrieved part of it, so an evaluation measures the
 glossary's content and not a retriever. The block is the same for every question: it stays in the provider's
-prompt cache. with_sql=False leaves the `sql` hints out (text definitions only). Off by default (Pipeline).
+prompt cache. with_sql=False leaves the `sql` hints out (text definitions only). The API, MCP server and CLI use the
+text-only form by default (S4-15); Pipeline itself has it off, so an evaluation must ask for it.
 """
 from __future__ import annotations
 

@@ -9,7 +9,9 @@ strict EX would score those choices as errors. Rules (the owner's, 2026-12-12):
     quarters         gold column named *quarter* holding 1..4: 'Q1', '2018-Q1', '第1季度', first-of-quarter dates
                      (the prediction must not mix years)
     columns          any order, matched by value; the number of columns must be equal
-    row order        counts exactly when gold_sql has an outermost ORDER BY
+    row order        counts only for items marked order_matters: the question itself asks for a ranking, a top N or
+                     a sort order (owner's change 2026-12-12, after the first results). The first rule, row order
+                     counts whenever gold_sql has an outermost ORDER BY, is still recorded (lenient_gold_order).
     duplicates       count (rows are compared as a list or a multiset, never as a set)
 Everything else is compared as strictly as in golden.compare: text exactly, booleans never equal numbers or text.
 
@@ -240,20 +242,22 @@ class Lenient:
     correct: bool
     label: str                        # right / format / output_form / logic
     why: tuple[str, ...] = ()         # relaxations, for output_form
+    gold_order: bool = False          # correct under the first row order rule
 
     def as_dict(self) -> dict[str, Any]:
-        return {"lenient": self.correct, "error_type": self.label, "why": list(self.why)}
+        return {"lenient": self.correct, "error_type": self.label, "why": list(self.why),
+                "lenient_gold_order": self.gold_order}
 
 
 NO_RESULT = Lenient(False, LOGIC)
 
 
 def score(gold: Sequence[Sequence[Any]], pred: Sequence[Sequence[Any]], columns: Sequence[str], gold_sql: str,
-          *, strict: bool) -> Lenient:
+          *, order_matters: bool, strict: bool) -> Lenient:
     """strict: the strict EX (golden.compare ex_set) of the same answer.
     format: strict wrong, lenient right. output_form / logic: lenient wrong (see diagnose)."""
-    ordered = has_order_by(gold_sql)
-    if lenient_match(gold, pred, columns, ordered=ordered):
-        return Lenient(True, RIGHT if strict else FORMAT)
-    why = diagnose(gold, pred, columns, ordered=ordered)
-    return Lenient(False, FORM, why) if why else NO_RESULT
+    first = lenient_match(gold, pred, columns, ordered=has_order_by(gold_sql))
+    if lenient_match(gold, pred, columns, ordered=order_matters):
+        return Lenient(True, RIGHT if strict else FORMAT, gold_order=first)
+    why = diagnose(gold, pred, columns, ordered=order_matters)
+    return Lenient(False, FORM, why, first) if why else Lenient(False, LOGIC, gold_order=first)

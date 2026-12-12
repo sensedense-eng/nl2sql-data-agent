@@ -6,6 +6,7 @@
 !src/
 !db/
 !semantic/olist_tables.yaml
+!semantic/glossary.yaml
 !config/llm_prices.yaml
 !scripts/setup_db.py
 !scripts/make_api_tokens.py

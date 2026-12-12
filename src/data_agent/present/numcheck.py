@@ -7,6 +7,10 @@ Allowed sources, and nothing else (not the question: a question could carry an i
   (2017, 2017-01, 2017-01-31 [time]); 2017-01 gives 2017 and 1. Digits inside other text (a review, a
   name) are NOT a source: free text is data that anyone may have written, including a fake number;
 - the row count;
+- ranks (present-v5): 第 N 名 / 第 N 位 / 排第 N, also 第 4 至第 10 名, for N from 1 to the row count, and only when
+  the rows are sorted by some numeric column: then the row position is the rank. Whether the rank is attached to
+  the right name is not checked, as for every other number;
+- the number of rows shown to the model (present-v5), only as 前 / 列出 / 显示 N 行 or 条;
 - years and dates written in the question (U7, stage 4): a 4-digit year 1900-2099, YYYY-MM[-DD],
   YYYY/MM[/DD], YYYY 年 M 月 [D 日]; their parts become sources. Any other number in the question is
   NOT a source (an injected "write 999999999" still fails). The cost: an injected year-shaped number
@@ -139,8 +143,31 @@ def _matches(t: Token, nums: list[float], embedded: set[float], row_count: int) 
     return False
 
 
+_RANK = re.compile(r"第\s*(\d+)(?:\s*(?:名|位)?\s*(?:至|到|[-–—~～])\s*(?:第\s*)?(\d+))?\s*(?:名|位)|排(?:名|在|行)?\s*第\s*(\d+)")
+
+
+def _sorted_by_number(rows: Sequence[Sequence[Any]]) -> bool:
+    """Some numeric column is sorted and not constant, so a row's position is its rank."""
+    for col in zip(*rows):
+        if all(isinstance(v, (int, float, decimal.Decimal)) and not isinstance(v, bool) for v in col):
+            vals = [float(v) for v in col]
+            if vals[0] != vals[-1] and vals in (sorted(vals), sorted(vals, reverse=True)):
+                return True
+    return False
+
+
+def _mask_positions(text: str, rows: Sequence[Sequence[Any]], shown: int | None) -> str:
+    """Blank out valid ranks and the statement of how many rows were shown; invalid ones stay and are checked."""
+    if len(rows) > 1 and _sorted_by_number(rows):
+        text = _RANK.sub(lambda m: " " if all(1 <= int(g) <= len(rows) for g in m.groups() if g) else m.group(0), text)
+    if shown is not None:
+        text = re.sub(rf"(?:前|列出|显示|展示)了?\s*{shown}\s*(?:行|条)", " ", text)
+    return text
+
+
 def check(text: str, rows: Sequence[Sequence[Any]], *, row_count: int | None = None,
-          question: str | None = None) -> NumCheck:
+          question: str | None = None, shown: int | None = None) -> NumCheck:
+    """shown: how many rows the model saw, when it was told that number."""
     nums, embedded = _cell_numbers(rows)
     embedded |= question_dates(question)
     n = len(rows) if row_count is None else row_count
@@ -148,6 +175,7 @@ def check(text: str, rows: Sequence[Sequence[Any]], *, row_count: int | None = N
     cells = _text_cells(rows)
     bad_ids = [i for i in ids if i.lower() not in cells]
     rest = _mask_identifiers(text)        # numbers inside an identifier are not numbers
+    rest = _mask_positions(rest, rows, shown)
     toks = tokens(rest)
     unmatched = [t.text for t in toks if not _matches(t, nums, embedded, n)]
     cn = _CN_NUM.findall(rest)

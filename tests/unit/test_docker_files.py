@@ -43,9 +43,10 @@ def test_runtime_files_the_services_read_are_in_the_image():
     """Files read relative to the project root at service start-up (CI compose run 48623507435 failed on one)."""
     from data_agent.llm.budget import PRICES_PATH
     from data_agent.schema.catalog import DEFAULT_SEMANTIC
+    from data_agent.schema.glossary import DEFAULT_GLOSSARY
     text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     allowed = (ROOT / ".dockerignore").read_text(encoding="utf-8")
-    for p in (DEFAULT_SEMANTIC, PRICES_PATH):
+    for p in (DEFAULT_SEMANTIC, DEFAULT_GLOSSARY, PRICES_PATH):
         rel = p.relative_to(ROOT).as_posix()
         assert f"COPY {rel} ./{rel}" in text and f"!{rel}" in allowed, rel
 

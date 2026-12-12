@@ -12,7 +12,9 @@ Paths, in order:
 Templates never repeat text cells longer than SHORT_TEXT characters ("（长文本，见表格）").
 For a regional role (sp, rj) the conclusion states the data scope exactly once: the LLM is asked to say it
 (SCOPE_PROMPT); if its accepted reply does not (mentions_scope), the fixed SCOPE_NOTE is added here.
-Template conclusions always carry the fixed note (present-v4, stage 4 polish).
+Template conclusions always carry the fixed note (present-v4, stage 4 polish). The scope is given as a REASON only
+when a region the user named is missing from the result (asked of the LLM) or the result is empty, NULL or a lone
+zero (templates): present-v5, after v4 blamed a low last quarter on the scope when the data simply ended.
 
 The LLM sees only the question and the result (at most MAX_PROMPT_ROWS rows, cells cut to MAX_CELL_CHARS),
 both wrapped in markers and described as data. The client has no tools; nothing here can run SQL.
@@ -30,7 +32,7 @@ from data_agent.llm.client import LLMClient, LLMError, LLMResponse
 from data_agent.present import numcheck
 from data_agent.present.chart import NUMBER, ChartSpec, choose_chart, column_kind
 
-VERSION = "present-v4"
+VERSION = "present-v5"
 MAX_PROMPT_ROWS = 30
 MAX_CELL_CHARS = 200
 MAX_CONCLUSION_CHARS = 300
@@ -50,8 +52,9 @@ ZERO_SCOPED = ("你的账号只能查看部分地区的数据。权限范围以�
 # T9 (present-v2): told to the conclusion model for regional roles; a fixed sentence, not data
 SCOPE_PROMPT = ("注意：用户的账号只能查看部分地区的数据，查询结果只包含这部分数据。结论中不要说"
                 "\"全国\"\"所有地区\"\"全部\"，也不要把结果说成整体的数字。结论中用一句话说明结果只包含"
-                "你有权限查看的地区的数据；如果结果中没有问到的地区，就在同一句中说明这可能是权限范围所致。"
-                "范围只说明这一次，不要再写第二句意思相同的话。")
+                "你有权限查看的地区的数据。范围只说明这一次，不要再写第二句意思相同的话。"
+                "只有当用户点名问到的地区没有出现在结果中时，才在这句话中说明原因可能是权限范围；"
+                "其他情况下不要提权限原因，也不要用权限范围解释数值的高低、变化或某个时间段数据少。")
 # a reply containing one of these already states the scope; otherwise SCOPE_NOTE is added (present-v4)
 SCOPE_MARKERS = ("权限", "部分地区")
 
@@ -220,7 +223,7 @@ class Presenter:
             return template("empty_reply", response=resp)
         if len(text) > MAX_CONCLUSION_CHARS:
             return template("too_long", llm_text=text, response=resp)
-        nc = numcheck.check(text, rows, question=question)
+        nc = numcheck.check(text, rows, question=question, shown=min(len(rows), MAX_PROMPT_ROWS))
         if not nc.ok:
             return template("numcheck", numcheck=nc, llm_text=text, response=resp)
         if echoes(text, rows) is not None:

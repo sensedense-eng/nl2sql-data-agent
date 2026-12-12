@@ -137,6 +137,7 @@ def summarize(results: list[GoldenResult]) -> dict[str, Any]:
 
     soft = [r for r in results if r.lenient is not None]
     lenient = {"lenient_correct": sum(r.lenient.correct for r in soft),
+               "lenient_gold_order_correct": sum(r.lenient.gold_order for r in soft),
                "error_types": dict(Counter(r.lenient.label for r in soft)),
                "lenient_wrong": [r.item["id"] for r in soft if not r.lenient.correct]} if soft else {}
     return {
@@ -197,7 +198,8 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
             match = compare(gold.rows, pred_rows) if pred_rows is not None else NO_MATCH
             soft = None
             if lenient:
-                soft = (ln.score(gold.rows, pred_rows, gold.columns, it["gold_sql"], strict=match.ex_set)
+                soft = (ln.score(gold.rows, pred_rows, gold.columns, it["gold_sql"],
+                                 order_matters=bool(it.get("order_matters")), strict=match.ex_set)
                         if pred_rows is not None else ln.NO_RESULT)
             results.append(GoldenResult(it, r, match, gold.row_count, ms, soft))
     finally:

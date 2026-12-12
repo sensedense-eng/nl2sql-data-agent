@@ -82,6 +82,10 @@ def test_ask_tool_uses_the_pipeline(settings):
         out = call(server, "ask", {"question": "订单一共有多少？"})
         assert out["status"] == "ok" and out["generated_sql"].startswith("SELECT count(*)")
         assert "权限" in out["conclusion"]
+        # services put the glossary (definitions only) into the SQL prompt by default (S4-15)
+        prompt = llm.calls[0][-1]["content"]
+        assert "业务术语表" in prompt and "复购客户" in prompt and "SQL 写法" not in prompt
+        assert svc.pipelines["sp"].config_snapshot()["glossary"]["with_sql"] is False
         assert call(server, "ask", {"question": "x" * 501})["status"] == "invalid"
     finally:
         svc.close()

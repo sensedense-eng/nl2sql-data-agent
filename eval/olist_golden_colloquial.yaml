@@ -2,6 +2,7 @@
 # Questions use business wording only; the metric definitions live in semantic/glossary.yaml (L38).
 # gold_sql (and naive_sql) are copied verbatim from the signed item named in based_on, so each answer equals
 # the explicit version's answer (checked by tests/unit/test_golden_colloquial.py). Changing an item means re-signing it.
+# order_matters: the question itself asks for a ranking or a top N; only then does row order count.
 # Main metric: lenient comparison (data_agent.evaluation.lenient); strict EX is recorded as well. Re-execute with:
 #   .venv\Scripts\python.exe eval\check_golden_draft.py --file eval\olist_golden_colloquial.yaml
 
@@ -86,6 +87,7 @@ items:
     based_on: g03_top10_categories_by_orders
     trap: an order can contain several units of the same product; counting item rows overstates orders
     question: 下单最多的 10 个品类是哪些？
+    order_matters: true
     role: agent_hq
     glossary_terms: [品类, 品类的订单数, 排名]
     gold_sql: |
@@ -182,6 +184,7 @@ items:
   - id: f3_top5_sellers
     based_on: g04_top5_sellers_by_revenue
     question: 卖得最好的 5 个商家是谁？分别在哪个州，卖了多少？
+    order_matters: true
     role: agent_hq
     glossary_terms: [商家, 销售额, 排名]
     gold_sql: |
@@ -227,7 +230,10 @@ items:
 
   - id: f3_late_vs_score
     based_on: g10_score_late_vs_on_time
-    question: 延误的订单和准时的订单各有多少，平均评分分别是多少？
+    question: 有评价的订单里，延误的和准时的各有多少，平均评分分别是多少？
+    notes: >-
+      Revised and re-signed 2026-12-12 after the first results: the question now says that only orders with a review
+      count, as the signed explicit version does. Before: 延误的订单和准时的订单各有多少，平均评分分别是多少？
     role: agent_hq
     glossary_terms: [延误, 订单评分]
     gold_sql: |
@@ -262,6 +268,7 @@ items:
   - id: f3_rj_top10_cities
     based_on: g12_rj_top10_cities
     question: 我这边下单最多的 10 个城市是哪些？
+    order_matters: true
     role: agent_rj
     glossary_terms: [订单数, 排名, 地区范围]
     gold_sql: |
