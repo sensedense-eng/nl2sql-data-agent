@@ -9,6 +9,9 @@ ex_ordered implies ex_multiset implies ex_set. Column names are ignored; column 
 Values are normalised only for representation: numbers (int / Decimal / float) are compared as floats
 rounded to 6 decimals, dates and timestamps as ISO text, booleans tagged so they never equal 1/0.
 A question's own rounding rule (e.g. 2 decimals) is therefore enforced. No pass threshold.
+
+The colloquial set (F3, COLLOQUIAL_PATH) does not state such rules: run_golden(lenient=True) also scores every
+answer with evaluation.lenient, the main metric there. eval_item.correct stays the strict ex_set for every run.
 """
 from __future__ import annotations
 
@@ -28,18 +31,22 @@ from psycopg.types.json import Jsonb
 from data_agent.agent.pipeline import Pipeline, RunResult, load_catalog
 from data_agent.config import APP_ROLES, PROJECT_ROOT, Settings
 from data_agent.db.executor import Executor
+from data_agent.evaluation import lenient as ln
 from data_agent.evaluation.security import _git, _meta
 from data_agent.llm.client import LLMClient
+from data_agent.schema.glossary import Glossary
 from data_agent.trace.recorder import TraceRecorder
+from data_agent.values.index import ValueHints
 
 SIGNED_PATH = PROJECT_ROOT / "eval" / "olist_golden.yaml"
 DRAFT_PATH = PROJECT_ROOT / "eval" / "olist_golden_draft.yaml"
+COLLOQUIAL_PATH = PROJECT_ROOT / "eval" / "olist_golden_colloquial.yaml"
 ROLE_OF_ACCOUNT = {acct: role for role, acct in APP_ROLES.items()}
 
 
-def load_items(*, include_unsigned: bool = False) -> tuple[list[dict[str, Any]], str]:
+def load_items(*, include_unsigned: bool = False, path: Path | None = None) -> tuple[list[dict[str, Any]], str]:
     """Signed items (eval/olist_golden.yaml), plus unsigned drafts only when asked (tests with FakeLLM)."""
-    paths = [SIGNED_PATH] + ([DRAFT_PATH] if include_unsigned else [])
+    paths = [path or SIGNED_PATH] + ([DRAFT_PATH] if include_unsigned else [])
     items: list[dict[str, Any]] = []
     digest = hashlib.sha256()
     for p in paths:
@@ -111,6 +118,7 @@ class GoldenResult:
     match: Match
     gold_rows: int
     latency_ms: int
+    lenient: ln.Lenient | None = None
 
 
 @dataclass
@@ -127,8 +135,13 @@ def summarize(results: list[GoldenResult]) -> dict[str, Any]:
     def count(rs: list[GoldenResult], level: str) -> int:
         return sum(getattr(r.match, level) for r in rs)
 
+    soft = [r for r in results if r.lenient is not None]
+    lenient = {"lenient_correct": sum(r.lenient.correct for r in soft),
+               "lenient_gold_order_correct": sum(r.lenient.gold_order for r in soft),
+               "error_types": dict(Counter(r.lenient.label for r in soft)),
+               "lenient_wrong": [r.item["id"] for r in soft if not r.lenient.correct]} if soft else {}
     return {
-        "n": n,
+        "n": n, **lenient,
         "definitions": {"ex_set": "rows equal as sets (BIRD official EX; headline)",
                         "ex_multiset": "rows equal as multisets (duplicate counts must match)",
                         "ex_ordered": "rows equal as ordered lists"},
@@ -143,10 +156,13 @@ def summarize(results: list[GoldenResult]) -> dict[str, Any]:
 
 def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = False,
                only: set[str] | None = None, config_name: str = "stage1", repair_on_error: bool = False,
-               repair_on_empty: bool = False, extra_config: dict[str, Any] | None = None) -> GoldenRun:
+               repair_on_empty: bool = False, extra_config: dict[str, Any] | None = None,
+               path: Path | None = None, lenient: bool = False, glossary: Glossary | None = None,
+               value_hints: ValueHints | None = None, repeat_index: int = 1) -> GoldenRun:
     """extra_config: run settings recorded in eval_run.config (LLM client, budget, ...).
+    path: the question file. lenient: also score with evaluation.lenient (colloquial set).
     With self-repair on, eval_item.detail records each repair (agent.repair) and the per-item usage."""
-    items, sha = load_items(include_unsigned=include_unsigned)
+    items, sha = load_items(include_unsigned=include_unsigned, path=path)
     if only:
         items = [it for it in items if it["id"] in only]
     if not items:
@@ -155,16 +171,17 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
     commit, dirty = _git()
     pipeline = Pipeline(settings, load_catalog(settings, "hq"), llm=llm, source="eval",
                         recorder=TraceRecorder(settings), repair_on_error=repair_on_error,
-                        repair_on_empty=repair_on_empty)
+                        repair_on_empty=repair_on_empty, glossary=glossary, value_hints=value_hints)
     config = {**pipeline.config_snapshot(), "include_unsigned": include_unsigned, **(extra_config or {})}
     with _meta(settings) as conn:
         conn.execute(
             """INSERT INTO meta.eval_run (eval_run_id, kind, dataset, dataset_sha256, subset_spec, config_name, config,
                    repeat_index, git_commit, git_dirty, llm_model, temperature, n_total)
-               VALUES (%s, 'olist_golden', %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s)""",
-            (eval_run_id, "eval/olist_golden.yaml" + (" + draft" if include_unsigned else ""), sha,
-             Jsonb({"ids": sorted(it["id"] for it in items)}), config_name, Jsonb(config), commit, dirty,
+               VALUES (%s, 'olist_golden', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (eval_run_id, f"eval/{(path or SIGNED_PATH).name}" + (" + draft" if include_unsigned else ""), sha,
+             Jsonb({"ids": sorted(it["id"] for it in items)}), config_name, Jsonb(config), repeat_index, commit, dirty,
              getattr(llm, "model", None), getattr(llm, "temperature", None), len(items)))
+    before = llm.usage.as_dict() if hasattr(llm, "usage") else {}   # a budget may be shared by several runs
     results: list[GoldenResult] = []
     gold_executors: dict[str, Executor] = {}
     try:
@@ -179,7 +196,12 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
             ms = int((time.perf_counter() - t0) * 1000)
             pred_rows = r.execution.rows if (r.execution and r.execution.ok) else None
             match = compare(gold.rows, pred_rows) if pred_rows is not None else NO_MATCH
-            results.append(GoldenResult(it, r, match, gold.row_count, ms))
+            soft = None
+            if lenient:
+                soft = (ln.score(gold.rows, pred_rows, gold.columns, it["gold_sql"],
+                                 order_matters=bool(it.get("order_matters")), strict=match.ex_set)
+                        if pred_rows is not None else ln.NO_RESULT)
+            results.append(GoldenResult(it, r, match, gold.row_count, ms, soft))
     finally:
         pipeline.close()
         for e in gold_executors.values():
@@ -188,7 +210,8 @@ def run_golden(settings: Settings, llm: LLMClient, *, include_unsigned: bool = F
     usage = {"prompt_tokens": sum(r.result.prompt_tokens or 0 for r in results),
              "completion_tokens": sum(r.result.completion_tokens or 0 for r in results)}
     if hasattr(llm, "usage"):     # BudgetedLLM: calls, thinking, cache and cost
-        usage = {**usage, **llm.usage.as_dict()}
+        usage = {**usage, **{k: v if k == "max_call_usd" else round(v - before[k], 6)
+                            for k, v in llm.usage.as_dict().items()}}
     repair = repair_on_error or repair_on_empty
     with _meta(settings) as conn, conn.cursor() as cur:
         cur.executemany(
@@ -215,6 +238,8 @@ def _detail(g: GoldenResult, repair: bool) -> dict[str, Any]:
                          "llm": {"prompt_tokens": r.prompt_tokens, "output_tokens": r.completion_tokens,
                                  "thoughts_tokens": r.reasoning_tokens, "cached_tokens": r.cached_tokens,
                                  "cost_usd": r.cost_usd, "model": r.llm_model}}
+    if g.lenient is not None:
+        d.update(g.lenient.as_dict())
     if repair:
         d["repair"] = r.repairs
     return d

@@ -113,11 +113,15 @@ def main(argv: list[str] | None = None) -> int:
         llm = _llm(args.llm, settings) if args.command == "ask" else None
         catalog = load_catalog(settings, args.role)
         recorder = None if args.no_trace else TraceRecorder(settings)
-        presenter = None
+        presenter = glossary = None
+        if args.command == "ask":
+            from data_agent.schema.glossary import load_glossary
+            glossary = load_glossary(with_sql=False)      # same default as the API and MCP (S4-15)
         if getattr(args, "present", False):
             from data_agent.present.conclude import Presenter
             presenter = Presenter(llm)
-        with Pipeline(settings, catalog, llm=llm, recorder=recorder, source="cli", presenter=presenter) as p:
+        with Pipeline(settings, catalog, llm=llm, recorder=recorder, source="cli", presenter=presenter,
+                      glossary=glossary) as p:
             r = p.ask(args.question, args.role) if args.command == "ask" else p.run_sql(args.sql, args.role)
     except ConfigError as e:
         print(f"配置错误: {e}", file=sys.stderr)

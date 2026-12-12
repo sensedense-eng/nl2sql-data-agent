@@ -1,0 +1,179 @@
+# Olist business glossary: terms and metric definitions (F3; signed 2026-12-12 by sensedense-eng).
+# 订单评分 revised and re-signed the same day: only orders with a review count.
+# Used by the API, MCP and CLI (definitions only, without `sql`) and by configuration "A + 术语表": the definitions of the terms a question uses are added to the SQL prompt.
+# Each definition is the same metric as the signed explicit golden set (eval/olist_golden.yaml): `source` names the
+# item whose question states it. The colloquial questions (eval/olist_golden_colloquial.yaml) do not state
+# these definitions; this file is where the model can find them.
+# aliases: other words people use for the term (matched against the question).
+
+conventions:
+  - 没有特别说明时，订单数包含所有订单状态，按下单时间 order_purchase_timestamp 归属时间段。
+  - 金额不含运费时用 order_items.price；"实际支付金额"用 order_payments.payment_value（含运费）。
+  - 取前 N 名时，按指标降序排序，指标相同时按名称（或编号）升序，再取前 N。
+  - 不同地区的用户账号只能看到自己有权限的订单，数据库会自动过滤，SQL 中不要再加地区条件。
+
+terms:
+  - term: 订单数
+    aliases: [订单量, 多少单, 接了多少单, 下单数]
+    definition: 按 orders.order_id 计数，包含所有订单状态。按时间统计时，以下单时间 order_purchase_timestamp 为准。
+    sql: count(*) FROM olist.orders
+    source: g01_monthly_orders_2017
+
+  - term: 按月
+    aliases: [每个月, 每月, 月度]
+    definition: 按下单时间所在自然月分组，月份写成 YYYY-MM 文本，按月份升序。
+    sql: to_char(order_purchase_timestamp, 'YYYY-MM') AS month
+    source: g01_monthly_orders_2017
+
+  - term: 按季度
+    aliases: [每个季度, 季度]
+    definition: 按下单时间所在季度分组，季度用整数 1—4，按季度升序。
+    sql: extract(quarter FROM order_purchase_timestamp)::int AS quarter
+    source: g11_sp_orders_by_quarter_2018
+
+  - term: 销售额
+    aliases: [卖了多少钱, 卖得最好, 营收, 商品销售额]
+    definition: 订单明细的商品金额之和 sum(order_items.price)，不含运费，不区分订单状态。
+    sql: sum(i.price) FROM olist.order_items i
+    source: trap_category_translation_left_join
+
+  - term: 成交额
+    aliases: [GMV, 成交金额]
+    definition: 只算已送达订单（order_status = 'delivered'）的商品金额 sum(order_items.price)，不含运费；按下单时间归属时间段。
+    sql: sum(i.price) ... WHERE o.order_status = 'delivered'
+    source: g02_monthly_delivered_revenue_2018h1
+
+  - term: 品类
+    aliases: [类目, 商品类别, 分类]
+    definition: >-
+      商品类目用英文名 product_category_name_translation.product_category_name_english；没有英文名的类目显示原类目名
+      products.product_category_name，没有类目的商品显示 'unknown'。翻译表要用 LEFT JOIN，否则会丢掉没有翻译的类目。
+    sql: coalesce(t.product_category_name_english, p.product_category_name, 'unknown') ... LEFT JOIN olist.product_category_name_translation t USING (product_category_name)
+    source: trap_category_translation_left_join
+
+  - term: 品类的订单数
+    aliases: [下单最多的品类, 最受欢迎的品类, 出现在多少订单里]
+    definition: >-
+      包含该品类商品的订单数，按 order_id 去重计数。一个订单可以包含同一商品的多件（order_items 中多行），
+      所以不能数明细行。不区分订单状态。
+    sql: count(DISTINCT i.order_id)
+    source: g03_top10_categories_by_orders
+
+  - term: 商家
+    aliases: [卖家, 店铺, 商户]
+    definition: sellers 表中的卖家，用 seller_id 标识；所在州为 sellers.seller_state。
+    sql: olist.sellers (seller_id, seller_state)
+    source: g04_top5_sellers_by_revenue
+
+  - term: 排名
+    aliases: [最多的 N 个, 前 N, 最好的 N 个, top]
+    definition: 按指标降序，指标相同时按名称或编号升序，再取前 N 个。
+    sql: ORDER BY metric DESC, name LIMIT N
+    source: g03_top10_categories_by_orders
+
+  - term: 有评价的订单
+    aliases: [收到过评价的订单, 被评价的订单]
+    definition: order_reviews 中出现过的订单，按 order_id 去重计数。一个订单可能有多条评价，同一个 review_id 也可能对应多个订单，所以不能数行，也不能数 review_id。
+    sql: count(DISTINCT order_id) FROM olist.order_reviews
+    source: trap_review_count_grain
+
+  - term: 评价数
+    aliases: [多少条评价, 评价条数, 打分条数]
+    definition: 按 review_id 去重计数。同一个 review_id 会在多个订单下重复出现，直接数行会重复计数；每个 review_id 只有一个分数。
+    sql: SELECT DISTINCT review_id, review_score FROM olist.order_reviews
+    source: g09_review_score_distribution
+
+  - term: 评分占比
+    aliases: [各占多少, 比例, 分布]
+    definition: 某分值的评价数 / 全部评价数，两者都按 review_id 去重；保留 4 位小数。输出评分、评价数、占比，按评分升序。
+    sql: round(count(*)::numeric / sum(count(*)) OVER (), 4)
+    source: g09_review_score_distribution
+
+  - term: 订单评分
+    aliases: [平均评分, 平均分, 评分]
+    definition: 只统计有评价的订单（订单数也只数有评价的订单）。一个订单有多条评价时，先取该订单评价分数的平均作为订单评分，再对订单取平均；保留 2 位小数。
+    sql: WITH r AS (SELECT order_id, avg(review_score) AS score FROM olist.order_reviews GROUP BY order_id)
+    source: g10_score_late_vs_on_time
+
+  - term: 复购客户
+    aliases: [回头客, 老客户, 买过两次以上的客户, 重复购买的客户]
+    definition: >-
+      下过 2 笔及以上订单的客户，包含所有订单状态。客户按 customers.customer_unique_id 识别：
+      customer_id 每笔订单都不同，不能用来识别同一个人。
+    sql: GROUP BY c.customer_unique_id HAVING count(*) >= 2
+    source: g14_repeat_customers
+
+  - term: 客户数
+    aliases: [多少客户, 多少人, 买家数]
+    definition: 按 customers.customer_unique_id 去重计数（customer_id 每笔订单都不同）。
+    sql: count(DISTINCT c.customer_unique_id)
+    source: g14_repeat_customers
+
+  - term: 配送时长
+    aliases: [从下单到收货, 送货要几天, 到货时间, 配送天数]
+    definition: >-
+      只算已送达（order_status = 'delivered'）且签收时间 order_delivered_customer_date 不为空的订单；
+      天数 = (签收时间 - 下单时间) 的秒数 / 86400；对订单取平均，保留 2 位小数。
+    sql: round(avg(extract(epoch FROM order_delivered_customer_date - order_purchase_timestamp) / 86400)::numeric, 2)
+    source: g05_avg_delivery_days
+
+  - term: 延误
+    aliases: [迟到, 延迟, 晚到, 没按时送到]
+    definition: >-
+      已送达且签收时间不为空的订单中，签收日期（只取日期部分）晚于预计送达日期 order_estimated_delivery_date
+      的日期部分。"准时"是不延误的已送达订单。按"是否延误"分组时输出布尔值，false（准时）在前。
+    sql: order_delivered_customer_date::date > order_estimated_delivery_date::date
+    source: g06_late_rate_by_state
+
+  - term: 延误率
+    aliases: [迟到率, 延迟率]
+    definition: 延误订单数 / 已送达订单数（已送达且签收时间不为空），保留 4 位小数。按州统计时州取 orders 所属客户的 customer_state，输出州、已送达订单数、延误订单数、延误率。
+    sql: round(count(*) FILTER (WHERE <延误>)::numeric / count(*), 4)
+    source: g06_late_rate_by_state
+
+  - term: 客单价
+    aliases: [平均订单金额, 每单平均花费]
+    definition: >-
+      订单金额 = 该订单所有 order_payments.payment_value 之和（实际支付，含运费）；只算已送达且有支付记录的订单；
+      先按订单汇总再取平均，保留 2 位小数。
+    sql: WITH p AS (SELECT order_id, sum(payment_value) AS amount FROM olist.order_payments GROUP BY order_id)
+    source: g13_sp_avg_order_value_delivered
+
+  - term: 收货位置
+    aliases: [收货地坐标, 平均经纬度, 收货地点]
+    definition: >-
+      geolocation 中同一个邮编前缀有多行，直接关联会使订单重复。先把 geolocation 按邮编前缀聚合为一个点
+      （取平均纬度、经度），再按客户邮编前缀 LEFT JOIN 到订单；平均坐标按订单加权，没有坐标的订单计入订单数但不参与平均；
+      保留 4 位小数。输出州、订单数、平均纬度、平均经度。
+    sql: WITH geo AS (SELECT geolocation_zip_code_prefix AS zip, avg(geolocation_lat) AS lat, avg(geolocation_lng) AS lng FROM olist.geolocation GROUP BY 1)
+    source: trap_geo_zip_fanout
+
+  - term: 支付笔数
+    aliases: [支付次数, 付款笔数]
+    definition: order_payments 中每一行算一笔支付；金额为 payment_value 之和；包含 not_defined 在内的所有支付方式。
+    sql: count(*), sum(payment_value) FROM olist.order_payments
+    source: g07_payment_type_totals
+
+  - term: 分期数
+    aliases: [分几期, 平均分期]
+    definition: 信用卡支付（payment_type = 'credit_card'）的支付行上 payment_installments 的平均，保留 2 位小数。
+    sql: round(avg(payment_installments), 2) ... WHERE payment_type = 'credit_card'
+    source: g08_avg_credit_card_installments
+
+  - term: 取消订单
+    aliases: [被取消的订单, 退单]
+    definition: order_status = 'canceled' 的订单，按下单时间归属时间段。
+    sql: WHERE order_status = 'canceled'
+    source: g17_canceled_by_year
+
+  - term: 星期
+    aliases: [周几, 一周中每天]
+    definition: 按下单时间的 ISO 星期统计，1 = 周一 … 7 = 周日。
+    sql: extract(isodow FROM order_purchase_timestamp)::int
+    source: g16_orders_by_weekday
+
+  - term: 地区范围
+    aliases: [我这边, 我们地区, 我能看到的]
+    definition: 地区账号只能看到本地区的订单，数据库按登录账号自动过滤；SQL 不需要、也不应该再加州的条件。
+    sql: (none)
+    source: g11_sp_orders_by_quarter_2018

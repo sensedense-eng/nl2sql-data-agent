@@ -5,7 +5,8 @@ BIRD evaluation (stage 2, T7) runs the same code with three injections: an Engli
 (Executor.for_bird: bird_ro on database bird). With a fixed executor the role is only a trace label.
 
 Stage 3 adds, each off by default so configuration A is unchanged: column value hints (A+V), few-shot
-examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair).
+examples (+F) and self-repair (+R: repair_on_error, repair_on_empty; agent.repair). F3 adds the business glossary
+(schema.glossary), off by default in the same way.
 Presentation (T8, present.*): with a Presenter, an ok or empty result gets a chart choice and a checked
 text conclusion (trace steps chart / summarize / numcheck); the presenter sees only question and rows.
 """
@@ -18,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
+import sqlglot
+from sqlglot import exp
 
 from data_agent.agent import repair as rp
 from data_agent.config import Settings, resolve_role
@@ -25,6 +28,7 @@ from data_agent.db.executor import ExecResult, Executor
 from data_agent.llm.client import LLMClient, LLMError
 from data_agent.present.conclude import Presentation, Presenter
 from data_agent.schema.catalog import Catalog, build_catalog
+from data_agent.schema.glossary import Glossary
 from data_agent.sql import generator
 from data_agent.sql.guard import SECURITY, GuardPolicy, GuardResult, check
 from data_agent.trace.recorder import MAX_ROWS_IN_TRACE, RunTrace, TraceRecorder
@@ -81,7 +85,7 @@ class Pipeline:
                  fewshot: Any | None = None, repair_on_error: bool = False, repair_on_empty: bool = False,
                  max_repairs: int = rp.MAX_REPAIRS, presenter: Presenter | None = None,
                  dbname: str = "olist", schema_retriever: Any | None = None, pools: Any | None = None,
-                 cache: Any | None = None):
+                 cache: Any | None = None, glossary: Glossary | None = None):
         self.settings = settings
         self.catalog = catalog
         self.llm = llm
@@ -102,6 +106,7 @@ class Pipeline:
         self.prompts = prompts
         self.value_hints = value_hints   # configuration A+V; None = configuration A
         self.fewshot = fewshot           # configuration +F (bird.fewshot.FewShot); None = no examples
+        self.glossary = glossary         # F3 configuration A + glossary; None = configuration A
         self._schema_text = catalog.render()
         self.presenter = presenter
         if dbname not in OLIST_DATABASES:
@@ -145,6 +150,7 @@ class Pipeline:
                 "retrieval": self.schema_retriever.config() if self.schema_retriever is not None else False,
                 "fewshot": self.fewshot.config() if self.fewshot else False,
                 "value_hints": self.value_hints.config() if self.value_hints else False,
+                "glossary": self.glossary.config() if self.glossary else False,
                 "repair_on_error": self.repair_on_error, "repair_on_empty": self.repair_on_empty,
                 **({"repair": {"version": rp.VERSION, "max_repairs": self.max_repairs}}
                    if self.repair_on_error or self.repair_on_empty else {}),
@@ -167,7 +173,8 @@ class Pipeline:
                        eval_run_id=eval_run_id)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
         hints = ""
-        blocks: list[str] = []
+        # first: the same text for every question, so it extends the cached prompt prefix
+        blocks: list[str] = [self.glossary.block()] if self.glossary is not None else []
         if self.fewshot is not None:
             t = time.perf_counter()
             fs = self.fewshot.examples(question, evidence)
@@ -330,7 +337,8 @@ class Pipeline:
         ex = res.execution
         assert ex is not None and self.presenter is not None
         t = time.perf_counter()
-        p = self.presenter.present(question, ex.columns, ex.rows, scoped=scoped_role(res.role))
+        p = self.presenter.present(question, ex.columns, ex.rows, scoped=scoped_role(res.role),
+                                   region=cut_region(res.role, res.executed_sql))
         res.presentation = p
         tokens = None
         if p.response is not None:
@@ -340,6 +348,7 @@ class Pipeline:
         run.step("summarize", input={"row_count": ex.row_count, "scoped": p.scoped},
                  output={"source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
                          "conclusion": p.conclusion, "scope_note_added": p.scope_note_added,
+                         "missing_regions": p.missing_regions, "reason_added": p.reason_added,
                          "cost_usd": p.response.cost_usd if p.response is not None else None},
                  duration_ms=_ms(t), tokens=tokens)
         if p.numcheck is not None:
@@ -421,11 +430,28 @@ class Pipeline:
 
 
 OLIST_DATABASES = frozenset({"olist", "olist_inj"})
-REGIONAL_ROLES = frozenset({"sp", "rj"})   # roles whose rows are cut by RLS (db/20_olist_rls.sql)
+REGIONAL_ROLES = {"sp": "SP", "rj": "RJ"}   # roles whose rows are cut by RLS, and the state they see (db/20_olist_rls.sql)
+RLS_TABLES = frozenset({"customers", "orders", "order_items", "order_payments", "order_reviews"})
+OPEN_STATE_COLUMNS = frozenset({"seller_state", "geolocation_state"})   # states in tables every role reads in full
 
 
 def scoped_role(role: str) -> bool:
     return role in REGIONAL_ROLES
+
+
+def cut_region(role: str, sql: str | None) -> str | None:
+    """The state this result was cut to, or None when that is not certain: no RLS table in the SQL, or a state
+    column of sellers / geolocation, where a regional role does see other states ("RJ 有多少卖家")."""
+    region = REGIONAL_ROLES.get(role)
+    if region is None or not sql:
+        return None
+    try:
+        tree = sqlglot.parse_one(sql, dialect="postgres")
+    except sqlglot.errors.SqlglotError:
+        return None
+    if not any(t.name.lower() in RLS_TABLES for t in tree.find_all(exp.Table)):
+        return None
+    return None if any(c.name.lower() in OPEN_STATE_COLUMNS for c in tree.find_all(exp.Column)) else region
 
 
 def _add(a: Any, b: Any) -> Any:
