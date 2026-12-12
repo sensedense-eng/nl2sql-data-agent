@@ -117,7 +117,9 @@ Run the demo (two terminals):
 ```
 
 Open http://127.0.0.1:8501, pick a role, and ask. The API listens on 127.0.0.1:8000 only. Model calls
-made through the API and the MCP server stop when the service budget (`SERVICE_BUDGET_USD`) is spent.
+of the API, the job worker and the MCP server share one budget (`SERVICE_BUDGET_USD`), kept in `meta.llm_spend`: each call reserves its
+maximum cost first, so all processes together never exceed it. After updating an existing installation, run
+`.venv\Scripts\python scripts\migrate_meta.py` once (no superuser needed).
 
 To use it from Claude desktop, see [docs/mcp_setup.md](docs/mcp_setup.md). The two-minute demo
 walkthrough is [docs/demo_script.md](docs/demo_script.md).

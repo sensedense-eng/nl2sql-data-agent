@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-ask", action="store_true", help="do not offer the ask tool (no model calls)")
     args = ap.parse_args(argv)
     settings = load_settings()
-    llm = None if args.no_ask else service_llm(settings)
+    llm = None if args.no_ask else service_llm(settings, "mcp")
     service = Service(settings, source="mcp", llm=llm, roles=(args.role,), cache=True)
     from data_agent.mcp_server.server import build_server
     try:

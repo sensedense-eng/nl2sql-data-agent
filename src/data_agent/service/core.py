@@ -2,15 +2,17 @@
 
 One Pipeline per application role, all on one Pools registry (U2), so the same pipeline, guard and
 executor serve the CLI, the evaluation, the API and the MCP server (design §1.1). Services add:
-- an LLM whose accounting is thread-safe, priced per call (llm.budget) and capped by a service budget
-  that persists across restarts: the spend of source api/mcp runs since SERVICE_BUDGET_SINCE, read from
-  meta (S4-5: no off-peak restriction for services, only the cost record and the stage budget);
+- an LLM whose accounting is thread-safe, priced per call (llm.budget) and capped by one service budget for all
+  processes and restarts: the ledger meta.llm_spend since SERVICE_BUDGET_SINCE (service.ledger, S4-20;
+  S4-5: no off-peak restriction for services, only the cost record and the stage budget);
 - run lookup restricted to the caller's role and source (Q4-3).
 """
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,13 +22,18 @@ import psycopg
 from data_agent.agent.pipeline import Pipeline, RunResult, load_catalog
 from data_agent.config import APP_ROLES, Settings
 from data_agent.db.pool import Pools
-from data_agent.llm.budget import BudgetExceeded, Usage, billed_tokens, load_prices, price_for
-from data_agent.llm.client import LLMClient, LLMError, LLMResponse
+from data_agent.llm.budget import BudgetExceeded, Price, Usage, billed_tokens, load_prices, price_for
+from data_agent.llm.client import LLMClient, LLMError, LLMResponse, QuotaExhausted
 from data_agent.present.conclude import Presenter
 from data_agent.schema.glossary import load_glossary
+from data_agent.service.ledger import Ledger, LedgerUnavailable, MetaLedger, Refused
 from data_agent.trace.recorder import TraceRecorder
 
+log = logging.getLogger("data_agent.service")
+
 DEFAULT_BUDGET_USD = 0.05
+DEFAULT_MAX_OUTPUT_TOKENS = 2000    # replies are SQL or a few sentences; bounds the cost of one call
+PROMPT_OVERHEAD = 50                # tokens the chat format may add per message
 BUDGET_MARK = "service LLM budget reached"
 # trace fields an API caller may see (Q4-3: whitelist); everything else stays in meta only
 TRACE_FIELDS = {
@@ -49,45 +56,85 @@ class ServiceBudgetExceeded(LLMError):
     """The service budget is spent; raised as an LLMError so the pipeline records an llm_error run."""
 
 
+def max_call_cost(price: Price, messages: list[dict[str, str]], max_output_tokens: int,
+                  at: dt.datetime | None = None) -> float:
+    """The most one call can cost: a token is at least one UTF-8 byte, the reply at most max_output_tokens.
+    At the rate in force now, or the peak rate when it could change within five minutes."""
+    prompt = sum(len(m["content"].encode("utf-8")) + PROMPT_OVERHEAD for m in messages)
+    at = at or dt.datetime.now(dt.timezone.utc)
+    return max(price.cost(prompt, max_output_tokens, 0, at=t) for t in (at, at + dt.timedelta(minutes=5)))
+
+
 @dataclass
 class ServiceLLM:
-    """Thread-safe, priced LLM for services. The budget check adds the spend already recorded in meta
-    for api/mcp runs (other processes, earlier restarts) to this process's spend."""
+    """Thread-safe, priced LLM for services. Every attempt is reserved in the ledger before it is sent and settled
+    after it (service.ledger), so all processes together stay within budget_usd. One retry, as a new attempt with its
+    own reservation: the inner client must not retry by itself."""
     inner: LLMClient
     budget_usd: float
-    spent_before: Any                      # callable () -> float: recorded service spend (meta)
-    price: Any = None
+    ledger: Ledger
+    price: Price
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    retries: int = 1
     usage: Usage = field(default_factory=Usage)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
-    def check(self) -> None:
-        recorded = self.spent_before()
-        with self._lock:
-            reserve = self.usage.max_call_usd or 0.001
-            if recorded + reserve > self.budget_usd:
-                raise ServiceBudgetExceeded(
-                    f"{BUDGET_MARK}: ${recorded:.4f} of ${self.budget_usd:.2f} spent")
+    def _reserve(self, messages: list[dict[str, str]]) -> tuple[uuid.UUID, float]:
+        upper = max_call_cost(self.price, messages, self.max_output_tokens)
+        try:
+            r = self.ledger.reserve(upper, self.budget_usd, getattr(self.inner, "model", None))
+        except LedgerUnavailable as e:
+            raise LLMError(str(e)) from None       # fail closed: no accounting, no call
+        if isinstance(r, Refused):
+            raise ServiceBudgetExceeded(f"{BUDGET_MARK}: ${r.spent:.4f} spent and ${r.in_flight:.4f} reserved of "
+                                        f"${self.budget_usd:.2f}, the next call may cost up to ${upper:.4f}")
+        return r, upper
 
     def complete(self, messages: list[dict[str, str]]) -> LLMResponse:
-        self.check()
-        started = dt.datetime.now(dt.timezone.utc)
-        resp = self.inner.complete(messages)
-        if self.price is not None:
+        for attempt in range(self.retries + 1):
+            call_id, upper = self._reserve(messages)
+            started = dt.datetime.now(dt.timezone.utc)
+            try:
+                resp = self.inner.complete(messages)
+            except LLMError as e:
+                self.ledger.settle(call_id, None if e.maybe_billed else 0.0)
+                if not e.retryable or attempt == self.retries:
+                    raise
+            except QuotaExhausted as e:            # HTTP 402 / 429: refused, not charged
+                self.ledger.settle(call_id, 0.0)
+                if attempt == self.retries:
+                    raise LLMError(str(e)) from None
+                time.sleep(1.0)
+            except BaseException:
+                self.ledger.settle(call_id, None)
+                raise
+            else:
+                return self._charge(call_id, upper, resp, started)
+        raise AssertionError("unreachable")
+
+    def _charge(self, call_id: uuid.UUID, upper: float, resp: LLMResponse, started: dt.datetime) -> LLMResponse:
+        try:
             prompt, output, cached = billed_tokens(resp)
-            cost = self.price.cost(prompt, output, cached, at=started)
-            with self._lock:
-                u = self.usage
-                u.calls += 1
-                u.prompt_tokens += prompt
-                u.cached_tokens += cached
-                u.output_tokens += output - (resp.reasoning_tokens or 0)
-                u.thoughts_tokens += resp.reasoning_tokens or 0
-                u.cost_usd += cost
-                u.max_call_usd = max(u.max_call_usd, self.price.cost(prompt, output, cached))
-            resp.cost_usd = cost
+        except BudgetExceeded as e:                # no usable token counts: the reservation stays
+            self.ledger.settle(call_id, None)
+            raise LLMError(str(e)) from None
+        cost = self.price.cost(prompt, output, cached, at=started)
+        self.ledger.settle(call_id, cost)
+        if cost > upper:
+            log.error("call %s cost $%.6f, more than its reservation $%.6f", call_id, cost, upper)
+        with self._lock:
+            u = self.usage
+            u.calls += 1
+            u.prompt_tokens += prompt
+            u.cached_tokens += cached
+            u.output_tokens += output - (resp.reasoning_tokens or 0)
+            u.thoughts_tokens += resp.reasoning_tokens or 0
+            u.cost_usd += cost
+            u.max_call_usd = max(u.max_call_usd, self.price.cost(prompt, output, cached))
+        resp.cost_usd = cost
         return resp
 
 
@@ -96,41 +143,27 @@ def meta_connect(settings: Settings) -> psycopg.Connection:
                            password=settings.password("meta_rw").get(), connect_timeout=5)
 
 
-def recorded_spend(settings: Settings, since: str) -> float:
-    """LLM cost of api/mcp runs since `since`, from the cost_usd of their trace steps.
-
-    `since` is a date taken at midnight in the meta database session's time zone (Asia/Shanghai here).
-    """
-    with meta_connect(settings) as conn:
-        row = conn.execute(
-            """SELECT coalesce(sum((s.output->>'cost_usd')::float8), 0)
-               FROM meta.trace_step s JOIN meta.query_run r USING (run_id)
-               WHERE r.source IN ('api', 'mcp') AND r.created_at >= %s::date
-                 AND s.output ? 'cost_usd' AND jsonb_typeof(s.output->'cost_usd') = 'number'""",
-            (since,)).fetchone()
-    return float(row[0]) if row else 0.0
-
-
-def service_llm_or_none(settings: Settings) -> "ServiceLLM | None":
+def service_llm_or_none(settings: Settings, source: str = "api") -> "ServiceLLM | None":
     """service_llm, or None when no model is configured (e.g. Docker Compose without DEEPSEEK_API_KEY):
     the services then answer questions with 'model unavailable' and still serve everything else."""
     from data_agent.config import ConfigError
     try:
-        return service_llm(settings)
+        return service_llm(settings, source)
     except ConfigError:
         return None
 
 
-def service_llm(settings: Settings) -> ServiceLLM:
+def service_llm(settings: Settings, source: str = "api") -> ServiceLLM:
     """The model for services (Q4-10: SERVICE_LLM_PROVIDER, default deepseek, thinking off)."""
     from data_agent.llm.client import OpenAICompatClient
     provider = settings.service_value("SERVICE_LLM_PROVIDER", "deepseek")
-    client = OpenAICompatClient(settings, provider=provider, timeout_s=30.0)
+    max_out = int(settings.service_value("SERVICE_MAX_OUTPUT_TOKENS", str(DEFAULT_MAX_OUTPUT_TOKENS)))
+    client = OpenAICompatClient(settings, provider=provider, timeout_s=30.0, max_retries=0, max_output_tokens=max_out)
     client.thinking = settings.service_value("SERVICE_LLM_THINKING", "off")
     budget = float(settings.service_value("SERVICE_BUDGET_USD", str(DEFAULT_BUDGET_USD)))
     since = settings.service_value("SERVICE_BUDGET_SINCE", dt.date.today().isoformat())
-    return ServiceLLM(client, budget, lambda: recorded_spend(settings, since),
-                      price=price_for(client.model, prices=load_prices()))
+    return ServiceLLM(client, budget, MetaLedger(settings, source=source, since=since),
+                      price=price_for(client.model, prices=load_prices()), max_output_tokens=max_out)
 
 
 class Service:
@@ -214,5 +247,4 @@ class Service:
 
 
 __all__ = ["Service", "ServiceLLM", "ServiceBudgetExceeded", "BudgetExceeded", "service_llm", "service_llm_or_none",
-           "recorded_spend",
-           "TRACE_FIELDS"]
+           "max_call_cost", "TRACE_FIELDS"]
