@@ -73,6 +73,11 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_db.ps1   # prompts for th
 low-privilege accounts into the git-ignored `.env`. Put `DEEPSEEK_API_KEY` in `.env` yourself
 (see `.env.example`); nothing prints it.
 
+Business terms and metric definitions live in [semantic/glossary.yaml](semantic/glossary.yaml). The API, MCP server
+and CLI add them to the SQL prompt; evaluations do so only when a configuration asks for it. On 15 colloquial
+questions the glossary raised the score from 6 to 14, an upper bound because the same author wrote both
+([docs/f3_report.md](docs/f3_report.md)).
+
 Run the demo (two terminals):
 
 ```powershell
