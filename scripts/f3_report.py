@@ -35,6 +35,10 @@ def table(head: list[str], rows: list[list[object]]) -> str:
                       *("| " + " | ".join(str(c) for c in r) + " |" for r in rows)]) + "\n"
 
 
+def per_round(scores: list[int]) -> str:
+    return "/".join(map(str, scores)) + f" ({sum(scores) / len(scores):.2f})"
+
+
 def order_ignored(d: dict) -> bool:  # type: ignore[type-arg]
     return d["lenient"] or d["why"] == ["row_order"]
 
@@ -57,8 +61,7 @@ def main() -> int:
     metrics = {"lenient": lambda d: d["lenient"], "strict": lambda d: d["ex_set"], "order ignored": order_ignored}
     print("## Scores\n")
     print(table(["config", *(f"{m} r1/r2/r3 (mean)" for m in metrics), "error types (all rounds)", "repairs", "cost $"], [
-        [c, *("/".join(str(x) for x in (s := [sum(f(d) for d in r["items"].values()) for r in rs]))
-              + f" ({sum(s) / len(s):.2f})" for f in metrics.values()),
+        [c, *(per_round([sum(f(d) for d in r["items"].values()) for r in rs]) for f in metrics.values()),
          dict(Counter(d["error_type"] for r in rs for d in r["items"].values())),
          sum(d["attempts"] - 1 for r in rs for d in r["items"].values()), f"{sum(r['cost'] for r in rs):.5f}"]
         for c, rs in runs.items()]))
@@ -110,7 +113,7 @@ def main() -> int:
 
 def scope_sentences(text: str) -> int:
     parts = text.replace("！", "。").replace("\n", "。").replace("（说明", "。（说明").split("。")
-    return sum("权限" in s or "部分地区" in s for s in parts)
+    return sum(any(m in s for m in ("权限", "部分地区", "可查看")) for s in parts)
 
 
 if __name__ == "__main__":
