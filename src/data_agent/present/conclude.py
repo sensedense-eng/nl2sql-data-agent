@@ -217,7 +217,8 @@ class Presenter:
         def template(reason: str, **kw: Any) -> Presentation:
             text = template_conclusion(columns, rows, scoped=scoped)
             special = len(rows) == 1 and (any(v is None for v in rows[0]) or zero_single_row(rows))
-            text, reasoned = with_reason(text)
+            # the NULL and zero templates for regional roles already say the scope may be why
+            text, reasoned = (text, False) if special else with_reason(text)
             added = scoped and bool(rows) and not special
             if added:
                 text += SCOPE_NOTE

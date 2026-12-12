@@ -76,13 +76,16 @@ def test_templates_give_the_reason_too():
     assert RJ_REASON in p.conclusion and p.conclusion.endswith(SCOPE_NOTE)
     p = Presenter(FakeLLM(["RJ 有 999999999 单，可能是权限范围所致。"])).present(ASK, cols, ROWS, scoped=True, region="SP")
     assert p.fallback_reason == "numcheck" and RJ_REASON in p.conclusion and "999999999" not in p.conclusion
-    for rows in ([], [(None,)], [(0,)]):
-        p = Presenter(None).present("RJ 的销售额", ["total"], rows, scoped=True, region="SP")
-        assert RJ_REASON in p.conclusion, rows
+    empty, null, zero = (Presenter(None).present("RJ 的销售额", ["total"], rows, scoped=True, region="SP")
+                         for rows in ([], [(None,)], [(0,)]))
+    assert empty.conclusion.endswith(RJ_REASON) and empty.reason_added
+    for p in (null, zero):                       # their fixed text already gives the reason: not said twice
+        assert "可能是因为问到的数据不在你的权限范围内" in p.conclusion and not p.reason_added
+        assert p.conclusion.count("可能") == 1
 
 
 def test_nothing_changes_without_a_missing_state():
-    said = "第 4 季度为 2。以上结果仅包含你有权限查看的地区的数据。"
+    said = "最后一个季度为 2。以上结果仅包含你有权限查看的地区的数据。"
     for q, region in (("各季度订单量", "SP"), ("SP 各季度订单量", "SP"), (ASK, None)):
         llm = FakeLLM([said])
         p = Presenter(llm).present(q, ["q", "n"], [("第 4 季度", 2), ("第 1 季度", 5)], scoped=True, region=region)
