@@ -3,6 +3,9 @@
     POST /query              natural-language question -> SQL, result, chart, conclusion (sync, with a deadline)
     GET  /runs/{id}          run summary, only for the caller's role and source api
     GET  /runs/{id}/trace    whitelisted trace steps, same visibility
+    POST /jobs               the same question, answered later by a worker (data_agent.jobs.worker): 202 + job_id
+    GET  /jobs/{id}          job status and, when done, the same body as POST /query; only the caller's role
+    POST /jobs/{id}/cancel   cancel a queued job now, or a running one when it finishes (its result is dropped)
     GET  /health             reachable or not; no versions, hosts or messages
 
 Auth (D10, demo-grade): Authorization: Bearer <token>, one token per role from .env. There is no SQL
@@ -50,6 +53,7 @@ MESSAGES = {
     "sql_error": "生成的查询执行失败。",
     "cannot_answer": "模型认为无法用现有数据回答这个问题。",
     "internal": "服务内部错误。",
+    "queue_full": "排队中的任务过多，请稍后再试。",
 }
 
 
@@ -151,15 +155,18 @@ def query_response(r: RunResult, latency_ms: int) -> tuple[int, dict[str, Any]]:
     return 500, body
 
 
-def create_app(service: Service | None = None, settings: Settings | None = None) -> FastAPI:
-    """service: injected by tests (FakeLLM); built from .env at start-up otherwise."""
+def create_app(service: Service | None = None, settings: Settings | None = None, queue: Any = None) -> FastAPI:
+    """service / queue: injected by tests (FakeLLM, a test queue); built from .env at start-up otherwise."""
     settings = settings or (service.settings if service else load_settings())
-    state: dict[str, Any] = {"service": service}
+    state: dict[str, Any] = {"service": service, "queue": queue}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if state["service"] is None:
             state["service"] = Service(settings, source="api", llm=service_llm(settings), cache=True)
+        if state["queue"] is None:
+            from data_agent.jobs.queue import JobQueue
+            state["queue"] = JobQueue(settings)
         state["workers"] = cf.ThreadPoolExecutor(max_workers=8, thread_name_prefix="query")
         try:
             yield
@@ -167,6 +174,8 @@ def create_app(service: Service | None = None, settings: Settings | None = None)
             state["workers"].shutdown(wait=False, cancel_futures=True)
             if service is None and state["service"] is not None:
                 state["service"].close()
+            if queue is None and state["queue"] is not None:
+                state["queue"].close()
 
     app = FastAPI(title="NL2SQL data agent (demo)", version="0.4.0", lifespan=lifespan, debug=False,
                   docs_url="/docs", redoc_url=None)
@@ -217,6 +226,28 @@ def create_app(service: Service | None = None, settings: Settings | None = None)
                                  "latency_ms": int((time.perf_counter() - t0) * 1000)}, status_code=504)
         code, out = query_response(r, int((time.perf_counter() - t0) * 1000))
         return JSONResponse(out, status_code=code)
+
+    @app.post("/jobs", status_code=202)
+    def submit_job(body: QueryIn, role: str = Depends(role_of)):
+        job_id = state["queue"].enqueue(role, "api", body.question)
+        if job_id is None:
+            raise HTTPException(429, detail=MESSAGES["queue_full"])
+        return {"job_id": str(job_id), "status": "queued"}
+
+    @app.get("/jobs/{job_id}")
+    def job_status(job_id: uuid.UUID, role: str = Depends(role_of)):
+        job = state["queue"].get(job_id, role, "api")
+        if job is None:
+            raise HTTPException(404, detail="not found")
+        return {k: jsonable(v) for k, v in job.items()}
+
+    @app.post("/jobs/{job_id}/cancel")
+    def job_cancel(job_id: uuid.UUID, role: str = Depends(role_of)):
+        status = state["queue"].cancel(job_id, role, "api")
+        if status is None:
+            raise HTTPException(404, detail="not found")
+        return {"job_id": str(job_id), "status": status,
+                "cancel_requested": status not in ("done", "failed", "cancelled")}
 
     @app.get("/runs/{run_id}")
     def run_summary(run_id: uuid.UUID, role: str = Depends(role_of)):

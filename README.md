@@ -101,10 +101,15 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -Headers $h -ContentT
   -Body '{"question": "2017 年每个月的订单量是多少？"}'
 ```
 
+Long questions can go through the job queue instead: `POST /jobs` (same body, returns 202 and a
+`job_id`), then `GET /jobs/{id}` until `status` is `done` (the `result` field holds the same body as
+`/query`), or `POST /jobs/{id}/cancel`. Run the worker in a third terminal:
+`.venv\Scripts\python -m data_agent.jobs.worker`. Jobs, like runs, are visible only to the role that created them.
+
 | Status | Meaning |
 |---|---|
 | 200 | `ok`, `empty`, `cannot_answer` (the model declined), or `error` (SQL failed) |
-| 401 / 429 | missing or wrong token / rate limit |
+| 401 / 429 | missing or wrong token / rate limit, or too many queued jobs |
 | 403 | database permission refused |
 | 413 / 422 | request too large / invalid body, or **guard rejection** (body carries `rule_id`) |
 | 502 / 503 / 504 | model error / busy or budget spent / timeout |

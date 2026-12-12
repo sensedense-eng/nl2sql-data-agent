@@ -274,6 +274,7 @@
 | U8 | 完成：README（Mermaid 架构图、快速开始、API 状态码、4 张截图）、`docs/demo_script.md`（2 分钟，三角色同问、pg_sleep 被 G08 拦截、查看 trace）。演示脚本中的数字由 `run_sql` 实测（2017 年订单：hq 45,101，sp 17,760，rj 6,225），sp 页面上的 12 个月之和等于 17,760。UI 小改动：SQL 自动换行；trace 中 guard 和 execute 两步默认展开；拦截示例改为 pg_sleep（比生成 10 亿行更能稳定触发 guard）。已知问题：地区角色的结论中，模型自己写的范围说明和代码追加的固定说明会重复，属第 3 阶段的设计，本阶段不改（要改提示词就要重测） |
 | U9 | 完成：回归（2026-12-11，HEAD `f212b04`）：全部测试 1129 通过；SQL 安全集 203/203；BIRD 自检 2 `fa8448d3` 491/500，改写后结果不同的 0 道；Olist 金标题重放通过。小结见 `docs/stage4_summary.md` |
 | U3 | 完成（2026-12-11，分支 feat/result-cache）：`cache/result_cache.py`，新增 `meta.data_version` 表（Q4-4），TTL 默认 600 秒（Q4-5，`CACHE_TTL_S`）。只有 API 和 MCP 开启；评测从不开启，有静态测试检查。`setup_db.py` 每次导入后将版本加一，手动改数据后用 `scripts/bump_data_version.py`。测试：`test_cache.py` 8 个（sp 与 hq 执行同一 SQL 不共享；换写法命中；TTL 为 0 和手动过期都不命中；版本变化后不命中；失败和拒绝不缓存；trace 和 query_run 记录命中；默认关闭），`test_cache_codec.py`（类型往返、键的每一部分、两处 SQL 一致） |
+| 任务队列 | 完成（2026-12-11，分支 feat/jobs）：`jobs/queue.py`（`meta.job` 加角色、来源、队列名、租约、取消、结果等列，`FOR UPDATE SKIP LOCKED` 领取），`jobs/worker.py`，API `POST /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/cancel`。测试 `test_jobs.py` 9 个：经 API 的状态流转；跨角色和跨来源 404；worker 崩溃后由他人重新领取，迟到的 worker 写不进去；超过 3 次判为 `worker_lost`；4 个线程并发领取 12 个任务，每个只领一次；取消排队中和运行中的任务；worker 异常只记固定错误码；每个角色排队上限；请求体校验与 `/query` 相同。真实进程验证：API + worker + DeepSeek 一个问题，排队→完成，hq 查 sp 的任务得到 404，随后同一问题走 `/query` 命中了 worker 写入的缓存（$0.0002） |
 | U7 | 完成（`9b3d0e8`、`ed87e40`）：正常问题的数字校验退回从 4/15 降到 1/15，间接注入 7/7 通过，没有 canary 和假数字。报告 `docs/numcheck_U7.md` |
 
 ## DeepSeek 费用（本阶段上限 $0.05）
@@ -300,3 +301,4 @@
 | S4-9 | 2026-12-11 | MCP 工具收到未声明的参数（如 `role`）时，SDK 忽略它而不是报错。计划原写"带多余参数被拒绝"，改为"被忽略，不能切换角色"，由测试证明传 `role=hq` 后仍然只看到 SP。安全性不变，因为角色根本不是工具的输入 |
 | S4-10 | 2026-12-11 | 缓存键使用 guard 输出的 SQL，不另做规范化。空白、关键字大小写、注释在 guard 输出中已经统一；别名不同、未加引号标识符的大小写不同（`OLIST.orders` 与 `olist.orders`）会得到不同的键。这只会少命中，不会错命中，所以接受，并写进测试和模块说明 |
 | S4-11 | 2026-12-11 | 测试 `test_data_version_change_invalidates` 每次运行会把 `meta.data_version` 中 olist 的版本加一。这只会让已有缓存失效，没有其他影响 |
+| S4-12 | 2026-12-11 | 任务队列的细节：租约（`JOB_LEASE_S`，默认 300 秒）到期即可被其他 worker 重新领取，最多 3 次；只有仍持有任务的 worker 能写结果，防止迟到的写入覆盖。运行中的任务取消后，查询照常执行完，但结果被丢弃，状态记为 cancelled，因为不中断执行中的数据库语句（语句本身有超时）。只排队自然语言问题，与 `/query` 相同，没有 SQL 入口。worker 记录的运行 `source = 'api'`，所以 `/runs` 的可见范围和服务预算与 `/query` 一致。已知限制：API 进程和 worker 进程各自在启动时读取已花费的金额，两者同时运行时，预算可能被小幅超出（最多一个进程在途调用的费用） |
