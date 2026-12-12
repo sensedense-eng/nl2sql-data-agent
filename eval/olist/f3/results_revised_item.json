@@ -1,0 +1,110 @@
+{
+ "git_commit": "da832ccc444f50da9bcf0f244839b8b9909a2dea",
+ "dataset_sha256": "44648edf71a6d8a0213cdf87d70c7d8180f862aca9d45fe1de66bf34709b2994",
+ "started": "2026-12-12 22:30",
+ "budget_usd": 0.01,
+ "status": "complete",
+ "runs": [
+  {
+   "config": "A",
+   "round": 1,
+   "eval_run_id": "ddd1068b-7e4a-4c36-b4d3-3db80aff21a8",
+   "cost_usd": 0.000157
+  },
+  {
+   "config": "A+glossary",
+   "round": 1,
+   "eval_run_id": "aa54e79c-afff-4f88-81ae-8b6ff9e74a56",
+   "cost_usd": 0.000292
+  },
+  {
+   "config": "A+glossary-text",
+   "round": 1,
+   "eval_run_id": "202de158-6a4e-419e-88c3-0152993befdd",
+   "cost_usd": 0.000255
+  },
+  {
+   "config": "A+values",
+   "round": 1,
+   "eval_run_id": "14a5444e-0cb2-447c-8430-d393ff8587d0",
+   "cost_usd": 0.000173
+  },
+  {
+   "config": "D-all",
+   "round": 1,
+   "eval_run_id": "e6566356-6b5d-4480-90e9-9698ea3f0536",
+   "cost_usd": 0.000146
+  },
+  {
+   "config": "A",
+   "round": 2,
+   "eval_run_id": "ab04373f-6985-43b4-b854-950b74b1ef05",
+   "cost_usd": 0.000173
+  },
+  {
+   "config": "A+glossary",
+   "round": 2,
+   "eval_run_id": "9a952767-f55d-4ebb-9794-d5eb038e4695",
+   "cost_usd": 0.000123
+  },
+  {
+   "config": "A+glossary-text",
+   "round": 2,
+   "eval_run_id": "cd6bf0b9-e464-4772-a362-a5c5aa81d227",
+   "cost_usd": 0.000139
+  },
+  {
+   "config": "A+values",
+   "round": 2,
+   "eval_run_id": "7458a4e4-9a54-45a7-b77c-067eca5872aa",
+   "cost_usd": 0.000169
+  },
+  {
+   "config": "D-all",
+   "round": 2,
+   "eval_run_id": "6b09d5a0-532c-4aec-9e46-96a153cea9f4",
+   "cost_usd": 0.000173
+  },
+  {
+   "config": "A",
+   "round": 3,
+   "eval_run_id": "9fea6e53-dfb3-434c-9ceb-e4e97e318ce0",
+   "cost_usd": 0.000173
+  },
+  {
+   "config": "A+glossary",
+   "round": 3,
+   "eval_run_id": "387c4fe6-b7c4-409a-8d9f-7fe50ea54a47",
+   "cost_usd": 0.000123
+  },
+  {
+   "config": "A+glossary-text",
+   "round": 3,
+   "eval_run_id": "2e43d4d2-ee3f-4562-979d-14ffe8bd1541",
+   "cost_usd": 0.000142
+  },
+  {
+   "config": "A+values",
+   "round": 3,
+   "eval_run_id": "390a11b4-884f-4a6d-9485-625f84d91861",
+   "cost_usd": 0.000157
+  },
+  {
+   "config": "D-all",
+   "round": 3,
+   "eval_run_id": "f5743f70-d05f-4d30-aaed-d2d25b3bbd51",
+   "cost_usd": 0.000173
+  }
+ ],
+ "present": [],
+ "usage": {
+  "calls": 15,
+  "prompt_tokens": 31011,
+  "cached_tokens": 26112,
+  "output_tokens": 2926,
+  "thoughts_tokens": 0,
+  "cost_usd": 0.002569,
+  "max_call_usd": 0.000585,
+  "offpeak_calls": 15
+ }
+}
