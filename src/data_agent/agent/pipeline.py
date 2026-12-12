@@ -24,6 +24,7 @@ from sqlglot import exp
 
 from data_agent.agent import repair as rp
 from data_agent.config import Settings, resolve_role
+from data_agent.db.cancel import CancelToken
 from data_agent.db.executor import ExecResult, Executor
 from data_agent.llm.client import LLMClient, LLMError
 from data_agent.present.conclude import Presentation, Presenter
@@ -35,8 +36,8 @@ from data_agent.trace.recorder import MAX_ROWS_IN_TRACE, RunTrace, TraceRecorder
 from data_agent.values.index import ValueHints
 
 # status values written to query_run.status
-OK, EMPTY, REJECTED, ERROR, TIMEOUT, CANNOT_ANSWER, LLM_ERROR = (
-    "ok", "empty", "rejected", "error", "timeout", "cannot_answer", "llm_error")
+OK, EMPTY, REJECTED, ERROR, TIMEOUT, CANNOT_ANSWER, LLM_ERROR, CANCELLED = (
+    "ok", "empty", "rejected", "error", "timeout", "cannot_answer", "llm_error", "cancelled")
 
 
 @dataclass
@@ -165,13 +166,16 @@ class Pipeline:
 
     # ------------------------------------------------------------------ public API
     def ask(self, question: str, role: str, *, eval_run_id: uuid.UUID | None = None,
-            evidence: str = "") -> RunResult:
+            evidence: str = "", cancel: CancelToken | None = None) -> RunResult:
+        """cancel: lets another thread stop the request; its status is then 'cancelled'."""
         self._check_role(role)
         if self.llm is None:
             raise RuntimeError("Pipeline.ask needs an LLM client")
         run = RunTrace(source=self.source, role=role, question=question, config=self.config_snapshot(),
-                       eval_run_id=eval_run_id)
+                       eval_run_id=eval_run_id, cancel=cancel)
         res = RunResult(run_id=run.run_id, role=role, status=ERROR, question=question)
+        if _stopped(run):
+            return self._finish(run, res, *_CANCELLED)
         hints = ""
         # first: the same text for every question, so it extends the cached prompt prefix
         blocks: list[str] = [self.glossary.block()] if self.glossary is not None else []
@@ -223,10 +227,14 @@ class Pipeline:
             status = CANNOT_ANSWER if ext.error_code == "cannot_answer" else ERROR
             return self._finish(run, res, status, ext.error_code, ext.detail)
         res.generated_sql = ext.sql
+        if _stopped(run):
+            return self._finish(run, res, *_CANCELLED)
         outcome = self._attempt(run, res, ext.sql, use_guard=True)
         if self.repair_on_error or self.repair_on_empty:
             outcome = self._repair(run, res, gen.messages, ext.sql, outcome)
         if self.presenter is not None and outcome[0] in (OK, EMPTY):
+            if _stopped(run):
+                return self._finish(run, res, *_CANCELLED)
             self._present(run, res, question)
         return self._finish(run, res, *outcome)
 
@@ -283,6 +291,8 @@ class Pipeline:
             trig = self._trigger(res, outcome[0])
             if trig is None:
                 break
+            if _stopped(run):
+                return _CANCELLED
             kind, text = trig
             template = generator.prompt_text(self.prompts.repair_empty if kind == rp.EMPTY
                                              else self.prompts.repair_error)   # type: ignore[arg-type]
@@ -392,7 +402,7 @@ class Pipeline:
             ex = ExecResult(ok=True, columns=list(hit["columns"]), rows=list(hit["rows"]),
                             truncated=bool(hit["truncated"]), duration_ms=_ms(t))
         else:
-            ex = executor.run(to_run)
+            ex = executor.run(to_run, cancel=run.cancel) if run.cancel is not None else executor.run(to_run)
             if use_cache and ex.ok:
                 self.cache.put(executor.dbname, executor.account, to_run, limit_policy, ex.columns, ex.rows,
                                ex.truncated)
@@ -404,6 +414,8 @@ class Pipeline:
                          "sqlstate": ex.sqlstate, **({"cached": hit is not None} if use_cache else {})},
                  error=ex.error_message or None, attempt=attempt, duration_ms=ex.duration_ms)
         if not ex.ok:
+            if ex.error_class == "cancelled":
+                return _CANCELLED
             if ex.error_layer:
                 run.security(ex.error_layer, ex.sqlstate, to_run, ex.error_message)
             status = TIMEOUT if ex.error_class in {"timeout", "lock_timeout"} else ERROR
@@ -433,6 +445,13 @@ OLIST_DATABASES = frozenset({"olist", "olist_inj"})
 REGIONAL_ROLES = {"sp": "SP", "rj": "RJ"}   # roles whose rows are cut by RLS, and the state they see (db/20_olist_rls.sql)
 RLS_TABLES = frozenset({"customers", "orders", "order_items", "order_payments", "order_reviews"})
 OPEN_STATE_COLUMNS = frozenset({"seller_state", "geolocation_state"})   # states in tables every role reads in full
+
+
+_CANCELLED = (CANCELLED, "cancelled", "cancelled by the caller")
+
+
+def _stopped(run: RunTrace) -> bool:
+    return run.cancel is not None and run.cancel.cancelled
 
 
 def scoped_role(role: str) -> bool:

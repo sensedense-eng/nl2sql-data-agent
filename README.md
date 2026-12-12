@@ -156,7 +156,8 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -Headers $h -ContentT
 
 Long questions can go through the job queue instead: `POST /jobs` (same body, returns 202 and a
 `job_id`), then `GET /jobs/{id}` until `status` is `done` (the `result` field holds the same body as
-`/query`), or `POST /jobs/{id}/cancel`. Run the worker in a third terminal:
+`/query`), or `POST /jobs/{id}/cancel`, which also
+stops a query that is already running in the database. Run the worker in a third terminal:
 `.venv\Scripts\python -m data_agent.jobs.worker`. Jobs, like runs, are visible only to the role that created them.
 
 | Status | Meaning |

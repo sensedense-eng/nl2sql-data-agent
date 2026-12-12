@@ -21,6 +21,7 @@ import psycopg
 
 from data_agent.agent.pipeline import Pipeline, RunResult, load_catalog
 from data_agent.config import APP_ROLES, Settings
+from data_agent.db.cancel import CancelToken
 from data_agent.db.pool import Pools
 from data_agent.llm.budget import BudgetExceeded, Price, Usage, billed_tokens, load_prices, price_for
 from data_agent.llm.client import LLMClient, LLMError, LLMResponse, QuotaExhausted
@@ -198,8 +199,8 @@ class Service:
                            repair_on_error=repair_on_error and llm is not None)
             for role in roles}
 
-    def ask(self, question: str, role: str) -> RunResult:
-        return self.pipelines[role].ask(question, role)
+    def ask(self, question: str, role: str, cancel: CancelToken | None = None) -> RunResult:
+        return self.pipelines[role].ask(question, role, cancel=cancel)
 
     def run_sql(self, sql: str, role: str) -> RunResult:
         return self.pipelines[role].run_sql(sql, role)   # use_guard is always True for services

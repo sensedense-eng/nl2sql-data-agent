@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS meta.query_run (
     role                text NOT NULL,
     question            text,
     config              jsonb,
-    status              text NOT NULL,   -- ok / empty / rejected / error / timeout
+    status              text NOT NULL,   -- ok / empty / rejected / error / timeout / cancelled
     final_sql           text,
     row_count           int,
     attempts            int NOT NULL DEFAULT 0,
