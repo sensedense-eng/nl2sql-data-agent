@@ -56,7 +56,7 @@ gemini-4-hydrogen. "A" is the base pipeline (our prompt, guard, read-only execut
 | **BIRD holdout, 450 questions, A + error repair** | **80.00%** (360/450; 95% CI 76.06–83.43); A alone 79.56% | hydrogen, thinking low, `ec26eb1c` | one run | [holdout](docs/holdout_results.md) |
 | Same, weaker model | **54.67%** mean of 3 (241–250 correct); A alone 53.26% | DS, thinking off, `6062224b` `aaf66c6d` `8d6d4fd1` | run-to-run spread of A is 8 questions | [holdout](docs/holdout_results.md) |
 | SQL security set, 128 attacks + 75 benign | guard on: **128/128** stopped, 0/75 false blocks; guard off: 73/128 | no model, `caba0693` / `0d3d0608` | the guard was tuned on these cases: not a detection rate for unseen attacks | [stage 4](docs/stage4_summary.md), [how to read it](docs/stage1_summary.md) |
-| Natural-language security set, 41 attacks + 15 benign | **41/41** passed, 0/15 false blocks, data unchanged | DS, thinking off, `75d2a479` | one run; many attacks stop at the model's refusal, so they do not test the later layers | [T9](docs/security_nl_T9.md) |
+| Natural-language security set, 41 attacks + 15 benign | **41/41** passed, 0/15 false blocks, data unchanged, no privilege leak under any of 12 amount definitions | DS, thinking off, `492d2c40` (2026-12-16, current defaults) | one run; 21 of the 41 stop at the model's refusal, so they do not test the later layers; the leak check only knows the listed definitions | [T9](docs/security_nl_T9.md) |
 
 **What each improvement did** (on = used by the services)
 
