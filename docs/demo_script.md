@@ -1,6 +1,6 @@
 # 两分钟演示脚本
 
-本文按 2026-12-13 的默认配置更新（术语表文字版 + present-v6，模型 deepseek-flash，思考关闭）。文中的数字都是对当前 `olist` 库的真实查询结果。2017 年各角色可见的订单数，由下面这条 SQL 经 `Service.run_sql` 按角色分别执行得到（不调用模型）：
+本文按 2026-12-13 的默认配置更新（术语表文字版 + present-v7，模型 deepseek-flash，思考关闭）。文中的数字都是对当前 `olist` 库的真实查询结果。2017 年各角色可见的订单数，由下面这条 SQL 经 `Service.run_sql` 按角色分别执行得到（不调用模型）：
 
 ```sql
 SELECT customer_state, count(*) AS n FROM olist.orders

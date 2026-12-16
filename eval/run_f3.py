@@ -5,12 +5,14 @@
     python eval/run_f3.py --budget-usd 0.01 --parts sql --only f3_late_vs_score --out eval/olist/f3/results_revised_item.json
     python eval/run_f3.py --budget-usd 0.01 --parts present --out eval/olist/f3/results_present_v5.json
     python eval/run_f3.py --budget-usd 0.002 --parts region --out eval/olist/f3/results_present_v6_region.json
+    python eval/run_f3.py --budget-usd 0.003 --parts person --out eval/olist/f3/results_present_v7_person.json
 
 SQL part: A, A+glossary, A+glossary text only, A+value hints, D-all; 3 rounds, one run of every configuration per
 round (interleaved, so a drift of the model over time hits all configurations alike). Conclusion part: an earlier
 version (code and prompts of commit BASE_COMMIT) and the current one write conclusions for the same gold results,
 3 times. results.json was made at a768970, where the earlier version was present-v2 and the current one present-v4;
-results_present_v5*.json at da832cc / d422356, with present-v4 and present-v5.
+results_present_v5*.json at da832cc / d422356, with present-v4 and present-v5; results_present_v6_region.json with
+present-v5 and present-v6. "person" = the region probes plus the monthly demo question for sp and rj (present-v6 and v7).
 One budget covers everything. Before every run the rest is projected from the spend so far; a projection above the
 budget stops the evaluation (exit 3) and keeps what is done. DeepSeek, thinking off, off-peak only, cache off.
 """
@@ -36,7 +38,7 @@ from data_agent.schema.glossary import load_glossary
 from data_agent.values import olist as ov
 
 ROUNDS = 3
-BASE_VERSION, BASE_COMMIT = "present-v5", "1b1906b"      # before the reason for missing regions
+BASE_VERSION, BASE_COMMIT = "present-v6", "c7aa54e"      # before the second-person rule
 CONFIGS: dict[str, dict[str, Any]] = {
     "A": {},
     "A+glossary": {"glossary": "full"},
@@ -123,20 +125,24 @@ REGION_PROBES = [
     ("rj", "里约和圣保罗两个州的已送达订单数分别是多少？", "SELECT customer_state, count(*) AS delivered_orders FROM olist.orders "
                                         "WHERE order_status = 'delivered' AND customer_state IN ('SP', 'RJ') GROUP BY 1"),
 ]
+_MONTHLY = ("2017 年每个月的订单量是多少？", "SELECT to_char(order_purchase_timestamp, 'YYYY-MM') AS month, count(*) AS order_count "
+            "FROM olist.orders WHERE order_purchase_timestamp >= '2017-01-01' AND order_purchase_timestamp < '2018-01-01' "
+            "GROUP BY 1 ORDER BY 1")
+PERSON_PROBES = [(role, *_MONTHLY) for role in ("sp", "rj")] + REGION_PROBES      # docs/demo_script.md
 
 
-def run_region(llm: Any, settings: Any, save: Any) -> None:
+def run_region(llm: Any, settings: Any, save: Any, probes: list[tuple[str, str, str]]) -> None:
     base = present_base()
     for rnd in range(1, ROUNDS + 1):
-        for role, question, sql in REGION_PROBES:
+        for role, question, sql in probes:
             with Executor.for_role(settings, role) as ex:
                 g = ex.run(sql)
             for label, mod in ((BASE_VERSION, base), (conclude.VERSION, conclude)):
-                kw = {"region": REGIONAL_ROLES[role]} if mod is conclude else {}      # unknown to earlier versions
-                p = mod.Presenter(llm).present(question, g.columns, g.rows, scoped=True, **kw)
+                p = mod.Presenter(llm).present(question, g.columns, g.rows, scoped=True, region=REGIONAL_ROLES[role])
                 save({"version": label, "round": rnd, "role": role, "question": question, "rows": [list(x) for x in g.rows],
                       "source": p.source, "fallback_reason": p.fallback_reason, "llm_text": p.llm_text,
-                      "conclusion": p.conclusion, "reason_added": getattr(p, "reason_added", None),
+                      "conclusion": p.conclusion, "reason_added": p.reason_added,
+                      "person_fixed": getattr(p, "person_fixed", None),      # unknown before present-v7
                       "cost_usd": p.response.cost_usd if p.response else None})
 
 
@@ -163,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--budget-usd", type=float)
-    ap.add_argument("--parts", choices=("sql", "present", "region", "all"), default="all")
+    ap.add_argument("--parts", choices=("sql", "present", "region", "person", "all"), default="all")
     ap.add_argument("--only", nargs="*", help="question ids")
     ap.add_argument("--present-reserve-usd", type=float, default=0.012, help="kept aside for the conclusion part")
     ap.add_argument("--out", type=Path, default=PROJECT_ROOT / "eval" / "olist" / "f3" / "results.json")
@@ -223,8 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         def add(rec: dict[str, Any]) -> None:
             doc["present"].append(rec)
             save()
-        if args.parts == "region":
-            run_region(llm, settings, add)
+        if args.parts in ("region", "person"):
+            run_region(llm, settings, add, REGION_PROBES if args.parts == "region" else PERSON_PROBES)
         elif args.parts != "sql":
             run_present(llm, items, gold_results(settings, items), add)
         doc["status"] = "complete"

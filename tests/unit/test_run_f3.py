@@ -32,8 +32,9 @@ def test_present_base_is_the_historic_version():
         pytest.skip("shallow clone without the base commit")
     old = run_f3.present_base()
     new = run_f3.conclude
-    assert (old.VERSION, new.VERSION) == ("present-v5", "present-v6")
-    # present-v6 leaves the prompt of v5 as it was unless a named state is missing
+    assert (old.VERSION, new.VERSION) == ("present-v6", "present-v7")
+    # each version is sent with its own prompts: only present-v7 gives the rule on the second person
     a, b = (m.build_messages("q", ["a"], [(1,)], scoped=True) for m in (old, new))
-    assert a == b != new.build_messages("q", ["a"], [(1,)], scoped=True, missing=["RJ"])
+    assert "第一人称" not in a[0]["content"] and "第一人称" in b[0]["content"]
+    assert "不要改成" not in a[1]["content"] and "不要改成" in b[1]["content"]
     assert run_f3.numcheck is new.numcheck        # the current modules are untouched
