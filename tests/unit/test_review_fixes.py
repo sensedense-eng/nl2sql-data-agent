@@ -47,7 +47,7 @@ class SlowService:
         raise RuntimeError("ran to the end")
 
 
-def test_deadline_cancels_running_work_and_drops_queued_work():
+def test_deadline_cancels_running_work():
     svc = SlowService()
     with TestClient(create_app(svc, settings=settings(API_TIMEOUT_S="0.5"), queue=object())) as c:
         from concurrent.futures import ThreadPoolExecutor
@@ -56,10 +56,49 @@ def test_deadline_cancels_running_work_and_drops_queued_work():
                                 range(12)))
         assert codes == [504] * 12
         time.sleep(1.5)
-    # 8 query threads: at most 8 requests ever start; the other 4 are dropped while still queued
-    assert len(svc.started) <= 8
-    # every request that started was told to stop, instead of running for its full 3 s
+    # Every request that started was told to stop, instead of running for its full 3 s. How many start is not
+    # fixed: a cancelled job frees its thread at once, and a queued request whose own deadline has not passed
+    # yet may then start (and is cancelled at its own deadline).
+    assert svc.started
     assert svc.ended_by_cancel == len(svc.started)
+
+
+class BlockingService:
+    """ask() ignores cancellation and blocks until released, so all 8 query threads stay busy."""
+    llm = object()
+    pipelines = {"hq": None}
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.release = threading.Event()
+        self.questions: list[str] = []
+
+    def ask(self, question, role, cancel=None):
+        with self.lock:
+            self.questions.append(question)
+        self.release.wait(10)
+        raise RuntimeError("released")
+
+
+def test_request_still_queued_at_its_deadline_never_starts():
+    svc = BlockingService()
+    with TestClient(create_app(svc, settings=settings(API_TIMEOUT_S="0.5"), queue=object())) as c:
+        busy = [threading.Thread(target=c.post, args=("/query",),
+                                 kwargs={"json": {"question": f"busy{i}"}, "headers": AUTH}) for i in range(8)]
+        for t in busy:
+            t.start()
+        t0 = time.monotonic()
+        while len(svc.questions) < 8 and time.monotonic() - t0 < 5:
+            time.sleep(0.01)
+        assert len(svc.questions) == 8
+        # all 8 threads are held, so this one waits in the queue until its deadline
+        assert c.post("/query", json={"question": "queued"}, headers=AUTH).status_code == 504
+        svc.release.set()
+        for t in busy:
+            t.join(5)
+        time.sleep(0.3)
+    assert "queued" not in svc.questions
+    assert len(svc.questions) == 8
 
 
 # ---------------------------------------------------------------- R2: body limit holds without Content-Length
