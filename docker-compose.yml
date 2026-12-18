@@ -66,6 +66,8 @@ services:
       <<: *app-env
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     command: ["python", "-m", "data_agent.jobs.worker"]
+    # run_forever retries internal errors with backoff; this covers crashes outside that loop.
+    restart: unless-stopped
     depends_on:
       init:
         condition: service_completed_successfully

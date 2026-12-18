@@ -19,6 +19,7 @@ import concurrent.futures as cf
 import datetime as dt
 import decimal
 import hmac
+import math
 import threading
 import time
 import uuid
@@ -33,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from data_agent.agent.pipeline import (CANCELLED, CANNOT_ANSWER, EMPTY, ERROR, LLM_ERROR, OK, REJECTED, TIMEOUT,
                                        RunResult)
 from data_agent.config import Settings, load_settings
+from data_agent.db.cancel import CancelToken
 from data_agent.service.core import BUDGET_MARK, Service, meta_connect, service_llm_or_none
 
 MAX_QUESTION_CHARS = 500
@@ -44,6 +46,7 @@ MESSAGES = {
     "unauthorized": "缺少或无效的访问令牌。",
     "rate_limited": "请求过于频繁，请稍后再试。",
     "too_large": "请求体过大。",
+    "length_required": "请求体必须带 Content-Length，不接受分块传输。",
     "timeout_request": "请求超过了时间上限，已停止等待。",
     "timeout_statement": "查询执行超时，已被数据库取消。",
     "forbidden": "当前角色没有执行这个查询的权限。",
@@ -64,8 +67,16 @@ class QueryIn(BaseModel):
 
 
 def jsonable(v: Any) -> Any:
+    """A result cell as a JSON value. NaN and +-Infinity become null: JSON has no such numbers, and the response
+    (allow_nan=False) or the job's JSONB result would fail on them (review R3). Arrays are converted element-wise."""
+    if isinstance(v, bool):
+        return v
     if isinstance(v, decimal.Decimal):
-        return float(v)
+        return float(v) if v.is_finite() else None
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (list, tuple)):
+        return [jsonable(x) for x in v]
     if isinstance(v, (dt.date, dt.datetime, dt.time)):
         return v.isoformat()
     if isinstance(v, (bytes, bytearray, memoryview)):
@@ -195,6 +206,11 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
 
     @app.middleware("http")
     async def limit_body(request: Request, call_next):
+        # Without Content-Length (chunked transfer) the size is unknown until the body has been read, and FastAPI
+        # reads it before the token is checked: refuse such requests outright (review R2). Clients send JSON
+        # with a Content-Length.
+        if "transfer-encoding" in request.headers:
+            return JSONResponse({"status": "invalid", "message": MESSAGES["length_required"]}, status_code=411)
         length = request.headers.get("content-length")
         if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
             return JSONResponse({"status": "invalid", "message": MESSAGES["too_large"]}, status_code=413)
@@ -227,10 +243,16 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
         if svc.llm is None:
             return no_model()
         t0 = time.perf_counter()
-        fut = state["workers"].submit(svc.ask, body.question, role)
+        token = CancelToken()
+        fut = state["workers"].submit(svc.ask, body.question, role, cancel=token)
         try:
             r = fut.result(timeout=deadline_s)
         except cf.TimeoutError:
+            # the caller gets 504: stop the work too (review R1). A queued request never starts; a running one
+            # starts no further step and its statement is cancelled. Repeat the cancel until it has ended,
+            # because a cancel sent just before a statement starts has no effect (db.cancel).
+            if not fut.cancel():
+                _keep_cancelling(token, fut)
             return JSONResponse({"status": "timeout", "error_class": "request_deadline",
                                  "message": MESSAGES["timeout_request"],
                                  "latency_ms": int((time.perf_counter() - t0) * 1000)}, status_code=504)
@@ -291,6 +313,14 @@ def create_app(service: Service | None = None, settings: Settings | None = None,
         return JSONResponse({"status": "ok" if ok else "degraded", **checks}, status_code=200 if ok else 503)
 
     return app
+
+
+def _keep_cancelling(token: CancelToken, fut: cf.Future, every_s: float = 0.5) -> None:
+    def loop() -> None:
+        while not fut.done():
+            token.cancel()
+            time.sleep(every_s)
+    threading.Thread(target=loop, name="query-cancel", daemon=True).start()
 
 
 def _probe(svc: Service, role: str) -> bool:

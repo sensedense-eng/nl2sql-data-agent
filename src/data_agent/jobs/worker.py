@@ -79,9 +79,21 @@ class Worker:
         self.handle(job)
         return True
 
-    def run_forever(self, poll_s: float = 1.0) -> None:
+    def run_forever(self, poll_s: float = 1.0, max_backoff_s: float = 30.0) -> None:
+        """Until stopped. An error (meta database restarting, a job result it refuses) is logged and retried with
+        a growing pause instead of ending the process (review R4): a job claimed before the error is picked up
+        again when its lease runs out."""
+        backoff = poll_s
         while not self.stop.is_set():
-            if not self.run_once():
+            try:
+                worked = self.run_once()
+            except Exception:  # noqa: BLE001 - keep serving; details stay in the log
+                log.exception("worker %s: error, retrying in %.1fs", self.worker_id, backoff)
+                self.stop.wait(backoff)
+                backoff = min(backoff * 2, max_backoff_s)
+                continue
+            backoff = poll_s
+            if not worked:
                 self.stop.wait(poll_s)
 
 
