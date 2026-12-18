@@ -36,6 +36,8 @@
 
 令牌校验的顺序没有改：请求体上限对所有请求生效，在校验令牌之前；有了上限，未认证的请求最多只能让服务读入 8 KB。
 
+**已知取舍**（2026-12-18 确认采用）：任何带 `Transfer-Encoding` 的请求都返回 411，包括请求体很小的分块请求。不带 `Content-Length` 的第三方客户端（例如某些流式上传库、HTTP/1.1 代理把请求改成分块）会被拒绝，需要改为一次性发送请求体。以后如果确有这类客户端，再改成边读边计数。
+
 **测试**：`test_chunked_body_is_refused_before_it_is_read`（带令牌、不带令牌各一次，2 MB 分块请求体，期望 411 或 413）；`test_small_bodies_with_content_length_still_work`（对照）。
 
 ## R3 NaN、Infinity 和数值数组导致 500
@@ -66,7 +68,7 @@
 - 出错时已认领的作业，等它的租约（300 秒）到期后会被重新认领；
 - `KeyboardInterrupt`、`SystemExit` 不捕获，停止信号照常生效。
 
-`docker-compose.yml` 没有改。代码修好后，worker 不会再因这类错误退出；是否再加上 `restart: unless-stopped` 作为兜底，留给你决定。
+`docker-compose.yml` 中 worker 加上了 `restart: unless-stopped`（2026-12-18 确认），兜住重试循环之外的崩溃，例如导入失败或内存耗尽；其他服务仍是 `restart: "no"`。
 
 **测试**：`test_worker_keeps_running_after_meta_errors`（`claim` 连续抛出两次 `OperationalError` 和一次 `RuntimeError`，worker 不退出，第 4 次照常认领）；`test_worker_survives_a_failing_finish`（作业失败后，写失败状态时元数据库也出错，worker 继续下一轮）。
 
@@ -74,7 +76,6 @@
 
 | 审查编号 | 问题 | 不修的原因 |
 |---|---|---|
-| 4 中的 Compose 部分 | worker 的 `restart: "no"` | 代码已修，重启策略属于部署选择，留给你决定 |
 | 5 | guard 放行 `repeat`、`lpad` 等，可构造 GB 级结果，结果没有字节上限 | 内存影响需要数据库验证；修法（限制参数，或按字节截断）会改变 guard 的规则，需要你定 |
 | 6 | 排队上限可被并发请求突破 | 需要数据库验证 |
 | 7 | 作业租约不续期，超长作业可能执行两次 | 需要数据库验证，概率低 |
